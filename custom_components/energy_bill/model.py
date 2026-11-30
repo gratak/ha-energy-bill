@@ -9,6 +9,7 @@ from .const import (
     CONF_DEPOSIT_MULTIPLIER,
     CONF_EXTRA_VARIABLE,
     CONF_FIXED_MONTHLY,
+    CONF_HOURLY_NETTING,
     CONF_METERING_RATIO,
     CONF_PERIOD_MONTHS,
     CONF_PRICES_GROSS,
@@ -65,6 +66,7 @@ def build_scheme(conf: dict[str, Any]) -> Scheme:
         clamp_negative=bool(conf.get(CONF_CLAMP_NEGATIVE, True)),
         refund_pct=_f(conf.get(CONF_REFUND_PCT), 0.3 if sale_mode == SALE_RCE else 0.2),
         metering_ratio=_f(conf.get(CONF_METERING_RATIO), 0.8),
+        hourly_netting=bool(conf.get(CONF_HOURLY_NETTING, True)),
     )
 
 

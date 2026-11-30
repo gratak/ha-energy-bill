@@ -51,7 +51,11 @@
           "clamp_negative": "Treat negative RCE as 0",
           "refund_pct": "Unused deposit refund limit",
           "rce_entity": "RCE price sensor (optional, instead of the PSE API)",
-          "metering_ratio": "Net-metering ratio"
+          "metering_ratio": "Net-metering ratio",
+          "hourly_netting": "Hourly netting"
+        },
+        "data_description": {
+          "hourly_netting": "As the operator does: within each hour import and export cancel out and only the surplus counts."
         }
       },
       "zones": {
@@ -156,7 +160,11 @@
           "clamp_negative": "Treat negative RCE as 0",
           "refund_pct": "Unused deposit refund limit",
           "rce_entity": "RCE price sensor (optional, instead of the PSE API)",
-          "metering_ratio": "Net-metering ratio"
+          "metering_ratio": "Net-metering ratio",
+          "hourly_netting": "Hourly netting"
+        },
+        "data_description": {
+          "hourly_netting": "As the operator does: within each hour import and export cancel out and only the surplus counts."
         }
       },
       "zones": {

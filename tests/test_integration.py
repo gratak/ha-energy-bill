@@ -177,9 +177,11 @@ async def test_flow_and_bill(recorder_mock, enable_custom_integrations, hass: Ho
     data = entry.runtime_data.data
     current = data.current
     assert current.period.start == date(2026, 11, 16)
-    assert current.imp_kwh == pytest.approx(14 * 24 + 12)
-    # 9-14 local: 5 h × 2 kWh for 14 days, plus 9, 10, 11 on the 30th
-    assert current.exp_kwh == pytest.approx(14 * 10 + 6)
+    # Hourly netting (default): in the 73 export hours (9-14 local) 1 kWh in and
+    # 2 kWh out leave 1 kWh of export and no import.
+    export_hours = 14 * 5 + 3
+    assert current.imp_kwh == pytest.approx(14 * 24 + 12 - export_hours)
+    assert current.exp_kwh == pytest.approx(export_hours)
     # Export valued at 0.40 zł/kWh × 1.23
     assert current.export_value == pytest.approx(current.exp_kwh * 0.4 * 1.23)
     assert data.forecast is not None and data.forecast.imp_kwh > current.imp_kwh
@@ -187,7 +189,8 @@ async def test_flow_and_bill(recorder_mock, enable_custom_integrations, hass: Ho
     forecast = _state(hass, entry, "forecast_to_pay")
     assert float(forecast.state) > float(_state(hass, entry, "to_pay_so_far").state) > 0
     assert forecast.attributes["period"] == "16.11.2026–15.12.2026"
-    assert float(_state(hass, entry, "meter_difference").state) == pytest.approx(-0.1 * (14 * 24 + 12), abs=0.01)
+    # The comparison meter is netted too: 1.1 kWh in the import hours, 0.9 kWh export otherwise.
+    assert float(_state(hass, entry, "meter_difference").state) == pytest.approx(-0.1 * (14 * 24 + 12 - export_hours), abs=0.01)
     assert _state(hass, entry, "tariff_zone").state == "Przedpołudnie"  # Monday 12:00, zone 7-13
     imp = _state(hass, entry, "grid_import")
     assert imp.attributes["state_class"] == "total" and imp.attributes["last_reset"].startswith("2026-11-16")
@@ -196,7 +199,7 @@ async def test_flow_and_bill(recorder_mock, enable_custom_integrations, hass: Ho
     await hass.services.async_call(DOMAIN, "add_reading", {"date": "2026-11-14"}, blocking=True)
     current = entry.runtime_data.data.current
     assert current.period.start == date(2026, 11, 14)
-    assert current.imp_kwh == pytest.approx(14 * 24 + 12)  # data starts at the 16.11 start date anyway
+    assert current.imp_kwh == pytest.approx(14 * 24 + 12 - export_hours)  # data starts at the 16.11 start date anyway
     assert _state(hass, entry, "forecast_to_pay").attributes["period"] == "14.11.2026–15.12.2026"
     resp = await hass.services.async_call(DOMAIN, "get_bills", {}, blocking=True, return_response=True)
     assert resp[entry.entry_id]["readings"] == ["2026-11-14"]
@@ -240,7 +243,7 @@ async def test_options_flow_edit_zones(recorder_mock, enable_custom_integrations
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert float(_state(hass, entry, "energy_bank").state) == 0  # 116.8 kWh banked, all used
-    assert float(_state(hass, entry, "offset_energy").state) == pytest.approx(146 * 0.8)
+    assert float(_state(hass, entry, "offset_energy").state) == pytest.approx(73 * 0.8)  # netted export
     assert _state(hass, entry, "deposit_balance") is None
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
@@ -319,7 +322,8 @@ async def test_pv_forecast_from_solar_integration(recorder_mock, enable_custom_i
              "prices_gross": True, "vat": 0.23, "fixed_monthly": 0},
         )
         flow = await hass.config_entries.flow.async_configure(
-            flow["flow_id"], {"sale_mode": "rce", "deposit_multiplier": 1.0, "clamp_negative": True, "refund_pct": 0.3}
+            flow["flow_id"],
+            {"sale_mode": "rce", "deposit_multiplier": 1.0, "clamp_negative": True, "refund_pct": 0.3, "hourly_netting": False},
         )
         assert flow["step_id"] == "forecast"
         assert "Dach (forecast_solar)" in flow["description_placeholders"]["sources"]

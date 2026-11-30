@@ -246,6 +246,20 @@ def test_net_billing_rcem():
     assert bill.export_value == pytest.approx((10 * 0.2 + 10 * 0.3) * 1.23)
 
 
+def test_hourly_netting_matches_operator():
+    """Import and export in the same hour cancel out (TAURON 29.11: 2.10 kWh raw export, 1.4 billed)."""
+    period = BillingPeriod(date(2026, 11, 16), date(2026, 12, 16))
+    hours = [
+        Hour(local(2026, 11, 29, 11).astimezone(timezone.utc), imp=0.3, exp=1.0),
+        Hour(local(2026, 11, 29, 12).astimezone(timezone.utc), imp=0.5, exp=0.2),
+        Hour(local(2026, 11, 29, 20).astimezone(timezone.utc), imp=2.0),
+    ]
+    for netting, imp, exp in ((False, 2.8, 1.2), (True, 2.3, 0.7)):
+        scheme = Scheme(kind=SCHEME_NET_BILLING, hourly_netting=netting)
+        bill = Simulator(flat_tariff(), scheme, TZ, rce=lambda s, e: 0.4).run([period], hours, local(2026, 12, 20))[0][0]
+        assert (bill.imp_kwh, bill.exp_kwh) == (pytest.approx(imp), pytest.approx(exp))
+
+
 def test_deposit_expires_after_12_months_with_refund():
     periods = periods_between(date(2026, 1, 16), date(2027, 1, 20), 16)
     hours = [Hour(local(2026, 1, 20, 12).astimezone(timezone.utc), exp=100)]

@@ -20,6 +20,7 @@ Symulacja rachunku za prąd **w okresie rozliczeniowym operatora**, a nie w mies
 - Rozlicza energię oddaną:
   - **Net-billing**: wartość = energia × RCE (15-minutowa z API PSE, uśredniona do godziny) albo RCEm, × współczynnik 1,23. Ujemne ceny liczone są jako 0. Depozyt pokrywa **tylko koszt energii**, a dystrybucja i opłaty stałe zostają do zapłaty. Każda wpłata do depozytu jest ważna 12 miesięcy (zużywana od najstarszej). Po tym czasie liczony jest zwrot do 30% (RCE) lub 20% (RCEm).
   - **Net-metering**: do magazynu trafia 0,8 lub 0,7 oddanej energii na 12 miesięcy. Energia rozliczona z magazynu nie płaci ani za energię, ani za dystrybucję zmienną. W taryfach strefowych odliczenie rozkłada się proporcjonalnie do poboru w strefach.
+- **Bilansowanie godzinowe**, tak jak u operatora (w eLiczniku TAURON „energia po zbilansowaniu”): w każdej pełnej godzinie pobór i oddanie znoszą się i liczy się tylko nadwyżka. Domyślnie włączone, z przełącznikiem w kroku rozliczenia. Bez tego oddanie wychodzi zawyżone w dni, kiedy w tej samej godzinie był i pobór, i eksport.
 - **Letnie nadwyżki** nie giną: przechodzą jako saldo depozytu lub magazynu na kolejne okresy. Sensor *Bilans okresu* pokazuje, czy w danym okresie PV „zarobiło” więcej, niż kosztowała energia z sieci.
 - **Drugi licznik do porównania**, opcjonalnie: np. Zamel jako licznik rozliczeniowy i Deye jako kontrola. Sensor pokazuje rozbieżność w kWh, a atrybuty dają procenty dla każdego okresu.
 
@@ -131,6 +132,8 @@ Poza horyzontem prognozy (zwykle 2–7 dni) liczy się zwykły profil.
 Gdy w ostatnich 14 dniach nie ma choćby doby danych, prognoza skaluje zmierzone zużycie proporcjonalnie do liczby godzin z danymi. Karta pokazuje pod paskiem postępu, ile kWh prognozy to szacunek i z ilu dni.
 
 ## Ograniczenia
+
+- **Sprawdź swój licznik z eLicznikiem.** Przekładniki falowników (np. Deye) potrafią mylić się przy małym przepływie i dużym prądzie biernym, bo falownik reguluje sieć „na zero” według własnego pomiaru. W jednej instalacji Deye zaniżał pobór o 13% względem licznika TAURON, a licznik Zamel MEW-01 z bilansowaniem faz i godzin trafiał w oddanie co do 0,01 kWh, a w pobór z dokładnością do 3%. Porównaj kilka dni w eLiczniku z sensorem „Rozbieżność liczników”, zanim zaufasz prognozie.
 
 - **Prognoza nie widzi trendu sezonowego** poza horyzontem prognozy PV. Przy szybkich zmianach (jesienią rośnie zużycie) 14 dni wstecz lekko się spóźnia. Zakres pokazuje zmienność dni, nie pomyłkę samego trendu.
 

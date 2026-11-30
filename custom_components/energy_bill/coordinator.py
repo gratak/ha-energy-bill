@@ -41,12 +41,14 @@ from .pse import RceTable, expected_periods, fetch_rce, parse_rce
 from .settlement import (
     SALE_RCEM,
     SCHEME_NET_BILLING,
+    SCHEME_NONE,
     Carry,
     Entry,
     Hour,
     PeriodBill,
     Simulator,
     add_months,
+    net_hours,
 )
 from .zones import Rule
 
@@ -317,6 +319,8 @@ class EnergyBillCoordinator(DataUpdateCoordinator[BillData]):
             cmp_hours = await self._hourly_energy(
                 {"imp": conf[CONF_COMPARE_IMPORT], "exp": conf.get(CONF_COMPARE_EXPORT)}, start
             )
+            if scheme.hourly_netting and scheme.kind != SCHEME_NONE:
+                cmp_hours = net_hours(cmp_hours)  # compare like with like
             for period in periods:
                 p_start = datetime.combine(period.start, datetime.min.time(), tz)
                 p_end = datetime.combine(period.end, datetime.min.time(), tz)

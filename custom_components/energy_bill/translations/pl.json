@@ -51,7 +51,11 @@
           "clamp_negative": "Ujemne RCE liczone jako 0",
           "refund_pct": "Limit zwrotu niewykorzystanego depozytu",
           "rce_entity": "Sensor ceny RCE (opcjonalnie, zamiast API PSE)",
-          "metering_ratio": "Współczynnik opustu"
+          "metering_ratio": "Współczynnik opustu",
+          "hourly_netting": "Bilansowanie godzinowe"
+        },
+        "data_description": {
+          "hourly_netting": "Tak jak operator (w eLiczniku „energia po zbilansowaniu”): w każdej godzinie pobór i oddanie znoszą się, liczy się tylko nadwyżka."
         }
       },
       "zones": {
@@ -156,7 +160,11 @@
           "clamp_negative": "Ujemne RCE liczone jako 0",
           "refund_pct": "Limit zwrotu niewykorzystanego depozytu",
           "rce_entity": "Sensor ceny RCE (opcjonalnie, zamiast API PSE)",
-          "metering_ratio": "Współczynnik opustu"
+          "metering_ratio": "Współczynnik opustu",
+          "hourly_netting": "Bilansowanie godzinowe"
+        },
+        "data_description": {
+          "hourly_netting": "Tak jak operator (w eLiczniku „energia po zbilansowaniu”): w każdej godzinie pobór i oddanie znoszą się, liczy się tylko nadwyżka."
         }
       },
       "zones": {

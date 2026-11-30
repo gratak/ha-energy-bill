@@ -39,6 +39,7 @@ from .const import (
     CONF_EXPORT_ENTITY,
     CONF_EXTRA_VARIABLE,
     CONF_FIXED_MONTHLY,
+    CONF_HOURLY_NETTING,
     CONF_IMPORT_ENTITY,
     CONF_INITIAL_BALANCE,
     CONF_METERING_RATIO,
@@ -208,7 +209,9 @@ class _Steps:
             return await self._after("settlement")
 
         d = self._data
-        schema: dict[Any, Any] = {}
+        schema: dict[Any, Any] = {
+            vol.Required(CONF_HOURLY_NETTING, default=bool(d.get(CONF_HOURLY_NETTING, True))): BooleanSelector()
+        }
         if d.get(CONF_SCHEME) == SCHEME_NET_METERING:
             ratio = str(d.get(CONF_METERING_RATIO, "0.8"))
             schema[vol.Required(CONF_METERING_RATIO, default=ratio)] = _select(["0.8", "0.7"], "metering_ratio")

@@ -32,6 +32,7 @@ CONF_CLAMP_NEGATIVE = "clamp_negative"
 CONF_REFUND_PCT = "refund_pct"
 CONF_METERING_RATIO = "metering_ratio"
 CONF_RCE_ENTITY = "rce_entity"
+CONF_HOURLY_NETTING = "hourly_netting"
 
 # Forecast
 CONF_PV_ENTITY = "pv_energy_entity"

@@ -69,6 +69,10 @@ class Scheme:
     metering_ratio: float = 0.8
     # Both: deposit / bank entries can be used for 12 months
     validity_months: int = 12
+    # Net import and export within each clock hour, as the operator does for
+    # prosumers ("energia po zbilansowaniu"). Off by default in the engine;
+    # the integration turns it on unless the user disables it.
+    hourly_netting: bool = False
 
 
 @dataclass
@@ -505,6 +509,9 @@ class Simulator:
         (e.g. before the tariff start date) used only to learn the forecast
         profile, never billed.
         """
+        if self.scheme.hourly_netting and self.scheme.kind != SCHEME_NONE:
+            hours = net_hours(hours)
+            history = net_hours(history or [])
         carry = initial.copy() if initial else Carry()
         by_period: dict[str, list[Hour]] = {p.key: [] for p in periods}
         bounds = [
@@ -537,6 +544,15 @@ class Simulator:
             bills.append(bill)
             forecast = self._forecast(period, start, end, period_hours, (history or []) + hours, now, carry)
         return bills, forecast
+
+
+def net_hours(hours: list[Hour]) -> list[Hour]:
+    """Hourly balancing: within each clock hour only the net flow counts."""
+    out = []
+    for h in hours:
+        net = h.imp - h.exp
+        out.append(replace(h, imp=max(net, 0.0), exp=max(-net, 0.0)))
+    return out
 
 
 def _hour_starts(start: datetime, end: datetime) -> list[datetime]:
