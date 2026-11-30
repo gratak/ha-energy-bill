@@ -3,7 +3,7 @@
     "step": {
       "meters": {
         "title": "Energy meters",
-        "description": "Pick cumulative meters of energy taken from and sent to the grid. Prefer a meter that balances phases like the operator's meter. A second meter (e.g. the inverter) is optional and used for comparison.",
+        "description": "Pick cumulative meters of energy taken from and sent to the grid. Prefer a meter that balances phases like the operator's. A second meter (e.g. the inverter) is optional, for comparison.",
         "data": {
           "name": "Name",
           "import_entity": "Energy from grid",
@@ -13,64 +13,28 @@
         }
       },
       "contract": {
-        "title": "Contract and settlement",
-        "description": "The billing period starts on the meter reading day. The start date is when the current tariff or contract began: earlier data is ignored and the deposit/energy bank starts there.",
+        "title": "Contract and fixed charges",
+        "description": "The billing period starts on the meter reading day. Bills and the deposit start at the tariff start date; earlier data is ignored. Enter prices as on your invoice: net (VAT is added) or gross.",
         "data": {
-          "preset": "Operator and tariff",
           "scheme": "Settlement scheme",
           "billing_day": "Billing period start day",
           "period_months": "Billing period length (months)",
           "start_date": "Tariff/contract start date",
-          "phases": "Phases",
-          "capacity_tier": "Annual consumption (capacity fee tier)",
+          "prices_gross": "Prices I enter include VAT",
+          "vat": "VAT rate (for net prices)",
+          "fixed_monthly": "Fixed charges total",
+          "extra_variable": "Extra per-kWh charges in every zone",
           "initial_balance": "Opening balance (deposit PLN or bank kWh)"
+        },
+        "data_description": {
+          "fixed_monthly": "Monthly sum: trade, fixed network, subscription, capacity…",
+          "extra_variable": "E.g. quality + RES + cogeneration, if not included in the zone prices."
         }
       },
-      "schedule": {
-        "title": "Custom zone schedule",
-        "description": "One rule per line; the first match wins.\n\n{error}",
+      "settlement": {
+        "title": "Exported energy settlement",
+        "description": "Net-billing: exported energy goes to the deposit at the RCE price (PSE API or a chosen sensor). Net-metering: part of it goes to the energy bank.",
         "data": {
-          "schedule": "Schedule"
-        }
-      },
-      "prices": {
-        "title": "Prices (net)",
-        "description": "Enter all prices NET. Distribution rates are filled from the operator tariff ({preset}); check them against your invoice.",
-        "data": {
-          "energy_calodobowa": "Energy price: all day",
-          "dist_calodobowa": "Variable distribution: all day",
-          "energy_dzienna": "Energy price: day (peak)",
-          "dist_dzienna": "Variable distribution: day (peak)",
-          "energy_nocna": "Energy price: night (off-peak)",
-          "dist_nocna": "Variable distribution: night (off-peak)",
-          "energy_przedpoludniowa": "Energy price: morning peak",
-          "dist_przedpoludniowa": "Variable distribution: morning peak",
-          "energy_popoludniowa": "Energy price: afternoon peak",
-          "dist_popoludniowa": "Variable distribution: afternoon peak",
-          "energy_pozostala": "Energy price: other hours",
-          "dist_pozostala": "Variable distribution: other hours",
-          "energy_pozaszczytowa": "Energy price: day off-peak",
-          "dist_pozaszczytowa": "Variable distribution: day off-peak",
-          "energy_szczytowa": "Energy price: day peak",
-          "dist_szczytowa": "Variable distribution: day peak",
-          "dist_pozaszczytowa_lato_robocze": "Variable distribution: day off-peak, summer, working days",
-          "dist_pozaszczytowa_lato_wolne": "Variable distribution: day off-peak, summer, days off",
-          "dist_pozaszczytowa_zima_robocze": "Variable distribution: day off-peak, winter, working days",
-          "dist_pozaszczytowa_zima_wolne": "Variable distribution: day off-peak, winter, days off",
-          "dist_szczytowa_lato_robocze": "Variable distribution: day peak, summer, working days",
-          "dist_szczytowa_lato_wolne": "Variable distribution: day peak, summer, days off",
-          "dist_szczytowa_zima_robocze": "Variable distribution: day peak, winter, working days",
-          "dist_szczytowa_zima_wolne": "Variable distribution: day peak, winter, days off",
-          "trade_fee": "Trade fee",
-          "quality_fee": "Quality fee",
-          "oze_fee": "RES fee",
-          "cogeneration_fee": "Cogeneration fee",
-          "network_fixed_fee": "Fixed network fee",
-          "subscription_fee": "Subscription fee",
-          "capacity_fee": "Capacity fee",
-          "other_fixed_fee": "Other fixed fees (e.g. transition)",
-          "excise": "Excise (only if not in the energy price)",
-          "vat": "VAT",
           "sale_mode": "Exported energy valuation",
           "deposit_multiplier": "Deposit multiplier",
           "clamp_negative": "Treat negative RCE as 0",
@@ -78,11 +42,53 @@
           "rce_entity": "RCE price sensor (optional, instead of the PSE API)",
           "metering_ratio": "Net-metering ratio"
         }
+      },
+      "zones": {
+        "title": "Price zones",
+        "description": "A zone has a name, per-kWh prices and when it applies (months, kind of day, hours). When zones overlap the narrower one wins, so “other hours” may cover the whole day and year.\n\n{zones}\n\n{warning}",
+        "menu_options": {
+          "zone_add": "Add zone",
+          "zone_edit": "Edit zone",
+          "zone_delete": "Delete zones",
+          "zones_done": "Done"
+        }
+      },
+      "zone": {
+        "title": "Price zone",
+        "description": "Example: “Afternoon peak”, months Oct–Mar, working days, hours 16-21.",
+        "data": {
+          "name": "Name",
+          "energy_price": "Energy price",
+          "dist_price": "Variable distribution",
+          "months": "Months",
+          "days": "Days",
+          "hours": "Hours"
+        },
+        "data_description": {
+          "hours": "E.g. 7-13, 16-21 or 22-6. Empty = all day.",
+          "dist_price": "Variable network fee of this zone.",
+          "days": "Days off are Saturdays, Sundays and public holidays."
+        }
+      },
+      "zone_edit": {
+        "title": "Edit zone",
+        "data": {
+          "zone": "Zone"
+        }
+      },
+      "zone_delete": {
+        "title": "Delete zones",
+        "data": {
+          "zone": "Zones to delete"
+        }
       }
     },
     "error": {
       "same_entity": "Import and export must be different meters",
-      "invalid_schedule": "Invalid schedule"
+      "name_required": "Enter a name",
+      "name_taken": "A zone with this name exists",
+      "invalid_hours": "Invalid hours, e.g. 7-13, 16:30-21",
+      "months_required": "Pick at least one month"
     },
     "abort": {}
   },
@@ -90,7 +96,7 @@
     "step": {
       "meters": {
         "title": "Energy meters",
-        "description": "Pick cumulative meters of energy taken from and sent to the grid. Prefer a meter that balances phases like the operator's meter. A second meter (e.g. the inverter) is optional and used for comparison.",
+        "description": "Pick cumulative meters of energy taken from and sent to the grid. Prefer a meter that balances phases like the operator's. A second meter (e.g. the inverter) is optional, for comparison.",
         "data": {
           "name": "Name",
           "import_entity": "Energy from grid",
@@ -100,64 +106,28 @@
         }
       },
       "contract": {
-        "title": "Contract and settlement",
-        "description": "The billing period starts on the meter reading day. The start date is when the current tariff or contract began: earlier data is ignored and the deposit/energy bank starts there.",
+        "title": "Contract and fixed charges",
+        "description": "The billing period starts on the meter reading day. Bills and the deposit start at the tariff start date; earlier data is ignored. Enter prices as on your invoice: net (VAT is added) or gross.",
         "data": {
-          "preset": "Operator and tariff",
           "scheme": "Settlement scheme",
           "billing_day": "Billing period start day",
           "period_months": "Billing period length (months)",
           "start_date": "Tariff/contract start date",
-          "phases": "Phases",
-          "capacity_tier": "Annual consumption (capacity fee tier)",
+          "prices_gross": "Prices I enter include VAT",
+          "vat": "VAT rate (for net prices)",
+          "fixed_monthly": "Fixed charges total",
+          "extra_variable": "Extra per-kWh charges in every zone",
           "initial_balance": "Opening balance (deposit PLN or bank kWh)"
+        },
+        "data_description": {
+          "fixed_monthly": "Monthly sum: trade, fixed network, subscription, capacity…",
+          "extra_variable": "E.g. quality + RES + cogeneration, if not included in the zone prices."
         }
       },
-      "schedule": {
-        "title": "Custom zone schedule",
-        "description": "One rule per line; the first match wins.\n\n{error}",
+      "settlement": {
+        "title": "Exported energy settlement",
+        "description": "Net-billing: exported energy goes to the deposit at the RCE price (PSE API or a chosen sensor). Net-metering: part of it goes to the energy bank.",
         "data": {
-          "schedule": "Schedule"
-        }
-      },
-      "prices": {
-        "title": "Prices (net)",
-        "description": "Enter all prices NET. Distribution rates are filled from the operator tariff ({preset}); check them against your invoice.",
-        "data": {
-          "energy_calodobowa": "Energy price: all day",
-          "dist_calodobowa": "Variable distribution: all day",
-          "energy_dzienna": "Energy price: day (peak)",
-          "dist_dzienna": "Variable distribution: day (peak)",
-          "energy_nocna": "Energy price: night (off-peak)",
-          "dist_nocna": "Variable distribution: night (off-peak)",
-          "energy_przedpoludniowa": "Energy price: morning peak",
-          "dist_przedpoludniowa": "Variable distribution: morning peak",
-          "energy_popoludniowa": "Energy price: afternoon peak",
-          "dist_popoludniowa": "Variable distribution: afternoon peak",
-          "energy_pozostala": "Energy price: other hours",
-          "dist_pozostala": "Variable distribution: other hours",
-          "energy_pozaszczytowa": "Energy price: day off-peak",
-          "dist_pozaszczytowa": "Variable distribution: day off-peak",
-          "energy_szczytowa": "Energy price: day peak",
-          "dist_szczytowa": "Variable distribution: day peak",
-          "dist_pozaszczytowa_lato_robocze": "Variable distribution: day off-peak, summer, working days",
-          "dist_pozaszczytowa_lato_wolne": "Variable distribution: day off-peak, summer, days off",
-          "dist_pozaszczytowa_zima_robocze": "Variable distribution: day off-peak, winter, working days",
-          "dist_pozaszczytowa_zima_wolne": "Variable distribution: day off-peak, winter, days off",
-          "dist_szczytowa_lato_robocze": "Variable distribution: day peak, summer, working days",
-          "dist_szczytowa_lato_wolne": "Variable distribution: day peak, summer, days off",
-          "dist_szczytowa_zima_robocze": "Variable distribution: day peak, winter, working days",
-          "dist_szczytowa_zima_wolne": "Variable distribution: day peak, winter, days off",
-          "trade_fee": "Trade fee",
-          "quality_fee": "Quality fee",
-          "oze_fee": "RES fee",
-          "cogeneration_fee": "Cogeneration fee",
-          "network_fixed_fee": "Fixed network fee",
-          "subscription_fee": "Subscription fee",
-          "capacity_fee": "Capacity fee",
-          "other_fixed_fee": "Other fixed fees (e.g. transition)",
-          "excise": "Excise (only if not in the energy price)",
-          "vat": "VAT",
           "sale_mode": "Exported energy valuation",
           "deposit_multiplier": "Deposit multiplier",
           "clamp_negative": "Treat negative RCE as 0",
@@ -166,21 +136,63 @@
           "metering_ratio": "Net-metering ratio"
         }
       },
-      "init": {
-        "title": "Energy meters",
-        "description": "Pick cumulative meters of energy taken from and sent to the grid. Prefer a meter that balances phases like the operator's meter. A second meter (e.g. the inverter) is optional and used for comparison.",
+      "zones": {
+        "title": "Price zones",
+        "description": "A zone has a name, per-kWh prices and when it applies (months, kind of day, hours). When zones overlap the narrower one wins, so “other hours” may cover the whole day and year.\n\n{zones}\n\n{warning}",
+        "menu_options": {
+          "zone_add": "Add zone",
+          "zone_edit": "Edit zone",
+          "zone_delete": "Delete zones",
+          "zones_done": "Done"
+        }
+      },
+      "zone": {
+        "title": "Price zone",
+        "description": "Example: “Afternoon peak”, months Oct–Mar, working days, hours 16-21.",
         "data": {
           "name": "Name",
-          "import_entity": "Energy from grid",
-          "export_entity": "Energy to grid",
-          "compare_import_entity": "Comparison meter: import",
-          "compare_export_entity": "Comparison meter: export"
+          "energy_price": "Energy price",
+          "dist_price": "Variable distribution",
+          "months": "Months",
+          "days": "Days",
+          "hours": "Hours"
+        },
+        "data_description": {
+          "hours": "E.g. 7-13, 16-21 or 22-6. Empty = all day.",
+          "dist_price": "Variable network fee of this zone.",
+          "days": "Days off are Saturdays, Sundays and public holidays."
+        }
+      },
+      "zone_edit": {
+        "title": "Edit zone",
+        "data": {
+          "zone": "Zone"
+        }
+      },
+      "zone_delete": {
+        "title": "Delete zones",
+        "data": {
+          "zone": "Zones to delete"
+        }
+      },
+      "init": {
+        "title": "Bill settings",
+        "description": "Pick what to change, then save.\n\n{zones}\n\n{warning}",
+        "menu_options": {
+          "meters": "Meters",
+          "contract": "Contract and fixed charges",
+          "settlement": "Exported energy settlement",
+          "zones": "Price zones",
+          "save": "Save"
         }
       }
     },
     "error": {
       "same_entity": "Import and export must be different meters",
-      "invalid_schedule": "Invalid schedule"
+      "name_required": "Enter a name",
+      "name_taken": "A zone with this name exists",
+      "invalid_hours": "Invalid hours, e.g. 7-13, 16:30-21",
+      "months_required": "Pick at least one month"
     }
   },
   "selector": {
@@ -199,20 +211,6 @@
         "12": "12"
       }
     },
-    "phases": {
-      "options": {
-        "1": "1",
-        "3": "3"
-      }
-    },
-    "capacity_tier": {
-      "options": {
-        "<500": "below 500 kWh",
-        "500-1200": "500–1200 kWh",
-        "1200-2800": "1200–2800 kWh",
-        ">2800": "above 2800 kWh"
-      }
-    },
     "sale_mode": {
       "options": {
         "rce": "Hourly/15-min RCE",
@@ -223,6 +221,29 @@
       "options": {
         "0.8": "0.8 (up to 10 kW)",
         "0.7": "0.7 (above 10 kW)"
+      }
+    },
+    "months": {
+      "options": {
+        "1": "January",
+        "2": "February",
+        "3": "March",
+        "4": "April",
+        "5": "May",
+        "6": "June",
+        "7": "July",
+        "8": "August",
+        "9": "September",
+        "10": "October",
+        "11": "November",
+        "12": "December"
+      }
+    },
+    "days": {
+      "options": {
+        "all": "All days",
+        "work": "Working days",
+        "free": "Days off (weekends, holidays)"
       }
     }
   },
@@ -271,7 +292,7 @@
         "name": "Meter difference (import)"
       },
       "tariff_zone": {
-        "name": "Tariff zone"
+        "name": "Price zone"
       },
       "buy_price": {
         "name": "Current buy price"

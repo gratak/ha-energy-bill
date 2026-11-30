@@ -2,19 +2,27 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import voluptuous as vol
 
+from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.http import StaticPathConfig
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
+from homeassistant.const import EVENT_COMPONENT_LOADED
+from homeassistant.core import Event, HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
 from homeassistant.exceptions import ServiceValidationError
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
 
-from .const import DOMAIN
+from .const import CONF_SCHEME, DOMAIN, FRONTEND_URL
 from .coordinator import EnergyBillCoordinator
+from .model import zones
+from .zones import ZONE_NAME
 
 PLATFORMS = [Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -27,6 +35,8 @@ type EnergyBillConfigEntry = ConfigEntry[EnergyBillCoordinator]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    await _register_card(hass)
+
     def _entries(call: ServiceCall) -> list[ConfigEntry]:
         entry_id = call.data.get(ATTR_ENTRY)
         entries = [
@@ -45,6 +55,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 continue
             out[entry.entry_id] = {
                 "title": entry.title,
+                "scheme": coordinator.conf.get(CONF_SCHEME),
+                "zones": [z[ZONE_NAME] for z in zones(coordinator.conf)],
                 "bills": [b.as_dict() for b in data.bills],
                 "forecast": data.forecast.as_dict() if data.forecast else None,
                 "compare": {k: {kk: round(vv, 3) for kk, vv in v.items()} for k, v in data.compare.items()},
@@ -59,6 +71,29 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.services.async_register(DOMAIN, SERVICE_GET_BILLS, get_bills, schema, supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, SERVICE_REFRESH, refresh, schema)
     return True
+
+
+async def _register_card(hass: HomeAssistant) -> None:
+    """Serve the Lovelace card and load it on every dashboard."""
+    if not hasattr(hass, "http") or hass.http is None:
+        return
+    card = Path(__file__).parent / "frontend" / "energy-bill-card.js"
+    await hass.http.async_register_static_paths([StaticPathConfig(FRONTEND_URL, str(card), True)])
+    # The version query busts the browser cache after an update.
+    version = (await async_get_integration(hass, DOMAIN)).version
+    url = f"{FRONTEND_URL}?v={version}"
+
+    if "frontend" in hass.config.components:
+        add_extra_js_url(hass, url)
+        return
+
+    @callback
+    def _frontend_loaded(event: Event) -> None:
+        if event.data.get("component") == "frontend":
+            add_extra_js_url(hass, url)
+            unsub()
+
+    unsub = hass.bus.async_listen(EVENT_COMPONENT_LOADED, _frontend_loaded)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: EnergyBillConfigEntry) -> bool:

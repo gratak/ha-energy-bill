@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
+import voluptuous as vol
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done
 
@@ -113,30 +114,57 @@ async def test_flow_and_bill(recorder_mock, enable_custom_integrations, hass: Ho
         },
     )
     assert result["step_id"] == "contract"
+    # Nothing tariff-related is prefilled.
+    schema = {str(k): k for k in result["data_schema"].schema}
+    assert schema["fixed_monthly"].default is vol.UNDEFINED and not schema["fixed_monthly"].description
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
         {
-            "preset": "tauron_g13",
             "scheme": "net_billing",
             "billing_day": 16,
             "period_months": "1",
             "start_date": "2026-11-16",
-            "phases": "3",
-            "capacity_tier": ">2800",
+            "prices_gross": False,
+            "vat": 0.23,
+            "fixed_monthly": 40,
         },
     )
-    assert result["step_id"] == "prices"
-    defaults = {str(k): k.default() for k in result["data_schema"].schema if callable(getattr(k, "default", None))}
-    assert defaults["dist_popoludniowa"] == 0.3898
+    assert result["step_id"] == "settlement"
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"],
-        {
-            **{k: v for k, v in defaults.items()},
-            "energy_przedpoludniowa": 0.5,
-            "energy_popoludniowa": 0.5,
-            "energy_pozostala": 0.5,
-        },
+        result["flow_id"], {"sale_mode": "rce", "deposit_multiplier": 1.23, "clamp_negative": True, "refund_pct": 0.3}
     )
+    assert result["type"] is FlowResultType.MENU and result["step_id"] == "zones"
+    assert result["menu_options"] == ["zone_add", "zones_done"]
+
+    # Done without zones: back to the menu with a warning.
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "zones_done"})
+    assert result["step_id"] == "zones" and "co najmniej jeden" in result["description_placeholders"]["warning"]
+
+    async def add_zone(flow_result, data):
+        r = await hass.config_entries.flow.async_configure(flow_result["flow_id"], {"next_step_id": "zone_add"})
+        assert r["step_id"] == "zone"
+        return await hass.config_entries.flow.async_configure(r["flow_id"], data)
+
+    result = await add_zone(
+        result,
+        {"name": "Przedpołudnie", "energy_price": 0.5, "dist_price": 0.22, "months": [str(m) for m in range(1, 13)], "days": "work", "hours": "7-13"},
+    )
+    assert result["step_id"] == "zones"
+    # Gaps are explained, nothing is saved yet.
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "zones_done"})
+    assert "dni wolne: 0-24" in result["description_placeholders"]["warning"]
+
+    # Bad hours and a duplicate name are rejected.
+    r = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "zone_add"})
+    r = await hass.config_entries.flow.async_configure(
+        r["flow_id"], {"name": "przedpołudnie", "energy_price": 1, "dist_price": 1, "months": ["1"], "days": "all", "hours": "7-"}
+    )
+    assert r["errors"] == {"name": "name_taken", "hours": "invalid_hours"}
+    r = await hass.config_entries.flow.async_configure(
+        r["flow_id"], {"name": "Pozostałe", "energy_price": 0.5, "dist_price": 0.04, "months": [str(m) for m in range(1, 13)], "days": "all"}
+    )
+    assert r["step_id"] == "zones" and "Pozostałe" in r["description_placeholders"]["zones"]
+    result = await hass.config_entries.flow.async_configure(r["flow_id"], {"next_step_id": "zones_done"})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
 
@@ -155,16 +183,23 @@ async def test_flow_and_bill(recorder_mock, enable_custom_integrations, hass: Ho
     assert float(forecast.state) > float(_state(hass, entry, "to_pay_so_far").state) > 0
     assert forecast.attributes["period"] == "16.11.2026–15.12.2026"
     assert float(_state(hass, entry, "meter_difference").state) == pytest.approx(-0.1 * (14 * 24 + 12), abs=0.01)
-    assert _state(hass, entry, "tariff_zone").state == "przedpoludniowa"  # Monday 12:00, G13 7-13
+    assert _state(hass, entry, "tariff_zone").state == "Przedpołudnie"  # Monday 12:00, zone 7-13
     imp = _state(hass, entry, "grid_import")
     assert imp.attributes["state_class"] == "total" and imp.attributes["last_reset"].startswith("2026-11-16")
 
     resp = await hass.services.async_call(DOMAIN, "get_bills", {}, blocking=True, return_response=True)
     bills = resp[entry.entry_id]["bills"]
     assert bills[-1]["period"] == "2026-11-16" and not bills[-1]["complete"]
+    assert resp[entry.entry_id]["zones"] == ["Przedpołudnie", "Pozostałe"]
+    assert forecast.attributes["entry_id"] == entry.entry_id
 
 
-async def test_options_flow_switch_preset(recorder_mock, enable_custom_integrations, hass: HomeAssistant, freezer, aioclient_mock) -> None:
+ZONES = [
+    {"id": "z1", "name": "Całodobowa", "energy_price": 0.5, "dist_price": 0.25, "months": list(range(1, 13)), "days": "all", "hours": ""}
+]
+
+
+async def test_options_flow_edit_zones(recorder_mock, enable_custom_integrations, hass: HomeAssistant, freezer, aioclient_mock) -> None:
     freezer.move_to(NOW)
     aioclient_mock.get(PSE_RCE_URL, json={"value": []})
     await _setup_data(hass)
@@ -174,14 +209,11 @@ async def test_options_flow_switch_preset(recorder_mock, enable_custom_integrati
         data={
             "import_entity": IMPORT,
             "export_entity": EXPORT,
-            "preset": "tauron_g11",
             "scheme": "net_metering",
             "billing_day": 16,
             "period_months": "1",
-            "phases": "3",
-            "capacity_tier": ">2800",
-            "energy_calodobowa": 0.5,
-            "dist_calodobowa": 0.2464,
+            "fixed_monthly": 30,
+            "zones": ZONES,
             "metering_ratio": "0.8",
         },
     )
@@ -193,24 +225,38 @@ async def test_options_flow_switch_preset(recorder_mock, enable_custom_integrati
     assert _state(hass, entry, "deposit_balance") is None
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["step_id"] == "meters"
+    assert result["type"] is FlowResultType.MENU
+    assert result["menu_options"] == ["meters", "contract", "settlement", "zones", "save"]
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "zones"})
+    assert result["menu_options"] == ["zone_add", "zone_edit", "zone_delete", "zones_done"]
+
+    # Split the all-day zone into night and day.
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "zone_edit"})
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"zone": "z1"})
+    assert result["step_id"] == "zone"
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"import_entity": IMPORT, "export_entity": EXPORT}
+        result["flow_id"], {"name": "Dzień", "energy_price": 0.6, "dist_price": 0.3, "months": [str(m) for m in range(1, 13)], "days": "all"}
     )
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "zone_add"})
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"],
-        {"preset": "tauron_g12w", "scheme": "net_metering", "billing_day": 16, "period_months": "1", "phases": "3", "capacity_tier": ">2800"},
+        result["flow_id"], {"name": "Noc", "energy_price": 0.3, "dist_price": 0.07, "months": [str(m) for m in range(1, 13)], "days": "all", "hours": "22-6"}
     )
-    assert result["step_id"] == "prices"
-    keys = {str(k) for k in result["data_schema"].schema}
-    assert {"energy_dzienna", "energy_nocna", "dist_dzienna", "dist_nocna"} <= keys
-    assert "energy_calodobowa" not in keys
-    defaults = {str(k): k.default() for k in result["data_schema"].schema if callable(getattr(k, "default", None))}
-    assert defaults["dist_dzienna"] == 0.3298
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {**defaults, "energy_dzienna": 0.6, "energy_nocna": 0.3}
-    )
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "zones_done"})
+    assert result["step_id"] == "init"
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "save"})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
-    assert entry.data["preset"] == "tauron_g12w"
-    assert "energy_calodobowa" not in entry.data and "dist_calodobowa" not in entry.data
+    names = [z["name"] for z in entry.data["zones"]]
+    assert names == ["Dzień", "Noc"] and entry.data["zones"][0]["id"] == "z1"
+    zone_state = _state(hass, entry, "tariff_zone")
+    assert zone_state.state == "Dzień"
+
+    # Deleting every zone cannot be saved.
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "zones"})
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "zone_delete"})
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"zone": [z["id"] for z in entry.data["zones"]]})
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "zones_done"})
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "save"})
+    assert result["type"] is FlowResultType.MENU and "co najmniej jeden" in result["description_placeholders"]["warning"]
+    assert len(entry.data["zones"]) == 2

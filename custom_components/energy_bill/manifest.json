@@ -1,14 +1,14 @@
 {
   "domain": "energy_bill",
   "name": "Energy Bill",
-  "after_dependencies": ["energy"],
+  "after_dependencies": ["energy", "frontend"],
   "codeowners": ["@gratak"],
   "config_flow": true,
-  "dependencies": ["recorder"],
+  "dependencies": ["http", "recorder"],
   "documentation": "https://github.com/gratak/ha-energy-bill",
   "integration_type": "service",
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/gratak/ha-energy-bill/issues",
   "requirements": [],
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

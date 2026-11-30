@@ -1,6 +1,11 @@
 # Energy Bill dla Home Assistant
 
-Symulacja rachunku za prąd **w okresie rozliczeniowym operatora**, a nie w miesiącu kalendarzowym. Jeśli TAURON czyta licznik 16. dnia miesiąca, integracja liczy rachunek od 16. do 16. Prognozuje kwotę do zapłaty na koniec okresu, prowadzi depozyt prosumencki (net-billing) albo magazyn energii (net-metering) i zapisuje historię okresów do porównań.
+Symulacja rachunku za prąd **w okresie rozliczeniowym operatora**, a nie w miesiącu kalendarzowym. Jeśli operator czyta licznik 16. dnia miesiąca, integracja liczy rachunek od 16. do 16. Prognozuje kwotę do zapłaty na koniec okresu, prowadzi depozyt prosumencki (net-billing) albo magazyn energii (net-metering) i zapisuje historię okresów do porównań.
+
+<p>
+  <img src="docs/card-light.png" alt="Karta Energy Bill w jasnym motywie" width="49%">
+  <img src="docs/card-dark.png" alt="Karta Energy Bill w ciemnym motywie" width="49%">
+</p>
 
 *English summary at the bottom.*
 
@@ -8,11 +13,10 @@ Symulacja rachunku za prąd **w okresie rozliczeniowym operatora**, a nie w mies
 
 - Czyta **dwa narastające liczniki**: pobór z sieci i oddanie do sieci. Mogą pochodzić z dowolnego licznika lub falownika, np. Supla/Zamel MEW-01 (`..._balanced`) albo Deye `TotalEnergyBuy` / `TotalEnergySell`.
 - Dane bierze ze **statystyk recordera HA** (godzinowych, a bieżącą godzinę z 5-minutowych). Dzięki temu okres, który już trwa, liczy się od razu od jego początku, a nie od chwili instalacji.
-- Każdą godzinę przypisuje do **strefy taryfy** (G11, G12, G12w, G13, G13s albo własny harmonogram) i wycenia ją:
-  - **energia** = cena sprzedawcy dla strefy (+ akcyza, jeśli nie ma jej w cenie),
-  - **dystrybucja zmienna** = sieciowa zmienna strefy + jakościowa + OZE + kogeneracyjna,
-  - **opłaty stałe** = handlowa + sieciowa stała + abonamentowa + mocowa (+ inne),
-  - wszystko powiększone o VAT.
+- Każdą godzinę przypisuje do **przedziału cenowego zdefiniowanego przez Ciebie**. Integracja nie zawiera żadnych taryf: wpisujesz ceny z własnej faktury.
+  - **koszt zmienny** = cena energii przedziału + dystrybucja zmienna przedziału (+ opcjonalne opłaty za kWh wspólne dla wszystkich przedziałów),
+  - **opłaty stałe** = jedna kwota miesięczna (handlowa, sieciowa stała, abonamentowa, mocowa…),
+  - ceny wpisujesz netto (VAT zostanie doliczony) albo brutto.
 - Rozlicza energię oddaną:
   - **Net-billing**: wartość = energia × RCE (15-minutowa z API PSE, uśredniona do godziny) albo RCEm, × współczynnik 1,23. Ujemne ceny liczone są jako 0. Depozyt pokrywa **tylko koszt energii**, a dystrybucja i opłaty stałe zostają do zapłaty. Każda wpłata do depozytu jest ważna 12 miesięcy (zużywana od najstarszej). Po tym czasie liczony jest zwrot do 30% (RCE) lub 20% (RCEm).
   - **Net-metering**: do magazynu trafia 0,8 lub 0,7 oddanej energii na 12 miesięcy. Energia rozliczona z magazynu nie płaci ani za energię, ani za dystrybucję zmienną. W taryfach strefowych odliczenie rozkłada się proporcjonalnie do poboru w strefach.
@@ -39,46 +43,63 @@ Usługi:
 - `energy_bill.get_bills` zwraca wszystkie policzone okresy, prognozę i dane porównawcze, np. do kart lub automatyzacji.
 - `energy_bill.refresh` przelicza wszystko od razu.
 
+## Karta
+
+Integracja sama rejestruje kartę `custom:energy-bill-card` i dodaje ją do wyboru kart w edytorze dashboardu.
+
+```yaml
+type: custom:energy-bill-card
+entity: sensor.rachunek_za_prad_prognoza_rachunku   # opcjonalnie, inaczej pierwsza znaleziona
+history_count: 12
+show_breakdown: true
+show_zones: true
+show_history: true
+```
+
+Co pokazuje:
+
+- **Na górze kwota rachunku**: prognoza na cały okres albo „dotychczas” (przełącznik) z paskiem postępu okresu.
+- **Pod nią** zużycie z sieci, bilans PV (zysk lub strata, ze znacznikiem) oraz depozyt albo magazyn energii.
+- **Rozbicie rachunku**: energia, dystrybucja, opłaty stałe, kwota pokryta z depozytu i suma do zapłaty.
+- **Pobór w przedziałach cenowych.**
+- **Historię rachunków**: słupki okresów, prognoza bieżącego okresu jako kreskowany słupek, kropka przy okresach z zyskiem. Po najechaniu widać szczegóły, a kliknięcie otwiera dany okres. Strzałkami przechodzisz między okresami.
+- Wygląd glassmorphism dopasowany do jasnego i ciemnego motywu HA. Animacje wyłączają się przy `prefers-reduced-motion`.
+
 ## Konfiguracja
 
 1. **Liczniki.** Integracja podpowiada je sama: najpierw z ustawień Energy Dashboard, potem po nazwach. Liczniki z bilansowaniem faz (`balanced`) mają pierwszeństwo, bo tak liczy licznik operatora. Licznik z innego urządzenia trafia jako porównawczy.
-2. **Umowa.** Operator i taryfa, system rozliczeń, **dzień rozpoczęcia okresu** (np. 16), długość okresu (1, 2, 6 lub 12 miesięcy) i **data rozpoczęcia taryfy/umowy**. Dane sprzed tej daty są pomijane, a depozyt liczy się od niej. Do tego liczba faz, próg rocznego zużycia (opłata mocowa) i opcjonalne saldo na start, przepisane z ostatniej faktury.
-3. **Ceny netto.** Ceny energii dla stref i opłatę handlową przepisujesz z umowy. Stawki dystrybucji wypełniają się z taryfy operatora.
+2. **Umowa i opłaty stałe.** System rozliczeń, **dzień rozpoczęcia okresu** (np. 16), długość okresu (1, 2, 6 lub 12 miesięcy), **data rozpoczęcia taryfy/umowy**, ceny netto lub brutto, opłaty stałe na miesiąc, opcjonalne opłaty za kWh wspólne dla wszystkich przedziałów i saldo na start.
+3. **Rozliczenie energii oddanej**: RCE albo RCEm, współczynnik depozytu, ujemne ceny, limit zwrotu, opcjonalnie własny sensor RCE. W net-meteringu zamiast tego współczynnik opustu.
+4. **Przedziały cenowe.** Dodajesz je, edytujesz i usuwasz z menu. Każdy przedział ma:
+   - nazwę,
+   - cenę energii i dystrybucję zmienną (zł/kWh),
+   - **miesiące** (np. październik–marzec dla sezonu zimowego),
+   - **dni**: wszystkie, robocze (pn–pt bez świąt) albo wolne (soboty, niedziele, święta, w tym Wigilia),
+   - **godziny**, np. `7-13`, `16-21` albo `22-6`. Puste pole oznacza całą dobę.
 
-Wszystko można zmienić później w opcjach integracji. Zmiana taryfy podmienia stawki dystrybucji i usuwa stawki stref, których już nie ma.
+   Gdy przedziały się nakładają, **wygrywa węższy**. Wystarczy więc jeden przedział „Pozostałe” na cały rok i całą dobę, a szczyty dodajesz osobno. Przed zapisem integracja sprawdza, czy każda godzina roku należy do jakiegoś przedziału, i pokazuje, czego brakuje (np. „X–III, dni wolne: 0-24”).
 
-### Własny harmonogram stref
+   Przykład taryfy trójstrefowej z sezonami:
 
-Jedna reguła w linii, pierwsza pasująca wygrywa, a ostatnia musi obejmować cały czas:
+   | Przedział | Miesiące | Dni | Godziny |
+   |---|---|---|---|
+   | Szczyt przedpołudniowy | cały rok | robocze | 7-13 |
+   | Szczyt popołudniowy zima | X–III | robocze | 16-21 |
+   | Szczyt popołudniowy lato | IV–IX | robocze | 19-22 |
+   | Pozostałe | cały rok | wszystkie | (puste) |
 
-```
-przedpoludniowa: dni=robocze godz=7-13
-popoludniowa: msc=4-9 dni=robocze godz=19-22
-popoludniowa: msc=10-3 dni=robocze godz=16-21
-pozostala: *
-```
+   Jeśli w weekendy obowiązuje inna cena, dodaj przedział z dniami „wolne”.
 
-`msc` przyjmuje zakresy miesięcy (`10-3` przechodzi przez Nowy Rok), `dni` przyjmuje `robocze` / `wolne` / `wszystkie` (dni wolne to soboty, niedziele i święta, w tym Wigilia od 2025 r.), a `godz` okna godzin, np. `13-15,22-6`. `energia=<strefa>` pozwala mieć osobne stawki dystrybucji przy wspólnej cenie energii (tak jest zbudowany preset G13s).
-
-## Dane taryf
-
-| | Strefy | Stawki dystrybucji | Źródło |
-|---|---|---|---|
-| TAURON G11, G12, G12w, G13 | ✅ | ✅ 2026 | [stawki brutto TAURON Dystrybucja 2026](https://www.tauron-dystrybucja.pl/-/media/offer-documents/dystrybucja/aktualna-taryfa/stawki-brutto-w-grupach-g-na-rok-2026.ashx), przeliczone /1,23 |
-| TAURON G13s | ⚠️ godziny z zapowiedzi taryfy (GLOBEnergia, 06.2025) | ✅ 2026 (lato/zima × dzień roboczy/wolny) | jw. |
-
-Opłaty wspólne TAURON 2026 (netto): jakościowa 0,0332, OZE 0,0073, kogeneracyjna 0,0030 zł/kWh. Sieciowa stała wynosi 7,38 zł (1f) lub 10,86 zł (3f) miesięcznie. Abonamentowa zależy od cyklu: 4,56 / 2,28 / 0,76 / 0,38 zł. Mocowa zależy od progu: 4,29 / 10,31 / 17,18 / 24,05 zł.
-
-Innych operatorów (PGE, Enea, Energa, Stoen) obsłużysz własnym harmonogramem i stawkami. PR-y z presetami są mile widziane.
+Wszystko zmienisz później w opcjach integracji (menu: Liczniki / Umowa / Rozliczenie / Przedziały / Zapisz).
 
 ## Ograniczenia
 
 - **Licznik w HA ≠ licznik operatora.** Najbliżej faktury jest licznik z bilansowaniem wektorowym faz na przyłączu. Falownik potrafi mierzyć inaczej, stąd licznik porównawczy.
-- **Rozdzielczość godzinowa.** Energia oddana w danej godzinie jest wyceniana średnią z czterech kwadransów RCE. Strefy taryf zmieniają się na pełnych godzinach, więc strefy liczą się dokładnie.
+- **Rozdzielczość godzinowa.** Energia oddana w danej godzinie jest wyceniana średnią z czterech kwadransów RCE. Granice przedziałów najlepiej ustawiać na pełnych godzinach, bo w takiej rozdzielczości trafiają dane z recordera.
 - **Prognoza jest liniowa**: zużycie dotąd skalowane na cały okres. Uwzględnianie dni tygodnia i sezonowości to plan na później.
 - RCEm jest szacowana jako średnia dziennych średnich RCE z miesiąca.
 - To symulacja: kolejność zaliczania depozytu, zaokrąglenia i korekty prognoz sprzedawcy mogą się nieco różnić od faktury.
 
 ## English summary
 
-Energy Bill simulates your electricity bill for the operator's billing period (e.g. 16th to 16th), not calendar months. It reads grid import/export meters from Home Assistant's long-term statistics, prices every hour by tariff zone (TAURON G11/G12/G12w/G13/G13s presets or a custom schedule) and settles exports under Polish net-billing (RCE/RCEm deposit, ×1.23, 12-month validity) or net-metering (0.8/0.7 bank). It forecasts the current bill, keeps per-period history, and can compare two meters.
+Energy Bill simulates your electricity bill for the operator's billing period (e.g. 16th to 16th), not calendar months. It reads grid import/export meters from Home Assistant's long-term statistics, prices every hour by price zones you define yourself (months, working/free days, hours; no tariff data is bundled) and settles exports under Polish net-billing (RCE/RCEm deposit, ×1.23, 12-month validity) or net-metering (0.8/0.7 bank). It forecasts the current bill, keeps per-period history, can compare two meters, and ships a glassmorphism Lovelace card.

@@ -1,6 +1,6 @@
 """Billing periods that do not follow calendar months.
 
-Operators read the meter on a fixed day of the month (e.g. TAURON: the 16th)
+Operators read the meter on a fixed day of the month (e.g. the 16th)
 and bill one, two, six or twelve months at a time. A period is the half-open
 range ``[start, end)`` of local dates. Kept free of Home Assistant imports.
 """

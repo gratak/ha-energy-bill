@@ -12,29 +12,18 @@ CONF_COMPARE_IMPORT = "compare_import_entity"
 CONF_COMPARE_EXPORT = "compare_export_entity"
 
 # Contract
-CONF_PRESET = "preset"
-CONF_SCHEDULE = "schedule"
 CONF_SCHEME = "scheme"
 CONF_BILLING_DAY = "billing_day"
 CONF_PERIOD_MONTHS = "period_months"
 CONF_START_DATE = "start_date"
-CONF_PHASES = "phases"
-CONF_CAPACITY_TIER = "capacity_tier"
 CONF_INITIAL_BALANCE = "initial_balance"
 
-# Prices (net). Per-zone prices are stored flat as energy_<zone> / dist_<key>.
-ENERGY_PREFIX = "energy_"
-DIST_PREFIX = "dist_"
-CONF_TRADE_FEE = "trade_fee"
-CONF_QUALITY = "quality_fee"
-CONF_OZE = "oze_fee"
-CONF_COGENERATION = "cogeneration_fee"
-CONF_NETWORK_FIXED = "network_fixed_fee"
-CONF_SUBSCRIPTION = "subscription_fee"
-CONF_CAPACITY_FEE = "capacity_fee"
-CONF_OTHER_FIXED = "other_fixed_fee"
-CONF_EXCISE = "excise"
+# Prices (entered by the user; nothing is prefilled)
+CONF_ZONES = "zones"
+CONF_PRICES_GROSS = "prices_gross"
 CONF_VAT = "vat"
+CONF_FIXED_MONTHLY = "fixed_monthly"
+CONF_EXTRA_VARIABLE = "extra_variable"
 
 # Settlement
 CONF_SALE_MODE = "sale_mode"
@@ -52,3 +41,5 @@ UPDATE_MINUTES = 15
 HISTORY_MONTHS = 13  # how far back to bill when no start date is set
 
 PERIOD_MONTH_OPTIONS = ["1", "2", "6", "12"]
+
+FRONTEND_URL = "/energy_bill/energy-bill-card.js"

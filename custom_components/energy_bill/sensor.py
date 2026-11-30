@@ -21,7 +21,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_COMPARE_IMPORT, DOMAIN
+from .const import CONF_COMPARE_IMPORT, CONF_SCHEME, DOMAIN
 from .coordinator import BillData, EnergyBillCoordinator
 from .model import build_scheme
 from .settlement import SCHEME_NET_BILLING, SCHEME_NET_METERING, PeriodBill
@@ -364,4 +364,9 @@ class EnergyBillSensor(CoordinatorEntity[EnergyBillCoordinator], SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any] | None:
         if self.coordinator.data is None or self.entity_description.attrs is None:
             return None
-        return self.entity_description.attrs(self.coordinator.data)
+        attrs = self.entity_description.attrs(self.coordinator.data)
+        if self.entity_description.key == "forecast_to_pay":
+            # Lets the Lovelace card find its config entry.
+            attrs["entry_id"] = self.coordinator.entry.entry_id
+            attrs["scheme"] = self.coordinator.conf.get(CONF_SCHEME)
+        return attrs

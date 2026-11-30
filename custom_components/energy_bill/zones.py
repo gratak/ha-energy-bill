@@ -1,48 +1,35 @@
-"""Tariff zones: which price applies at a given local time.
+"""Price zones defined by the user: which zone applies at a given local time.
 
-A schedule is an ordered list of rules; the first rule that matches the
-month, the kind of day (working / free) and the time of day wins. Each rule
-names two things:
+Each zone the user enters has a name, prices and three filters: months (the
+season), the kind of day (working / free) and hour windows. When zones
+overlap, the narrower one wins, so a catch-all "other hours" zone can sit
+next to specific peaks without any ordering by hand.
 
-* ``key``: the distribution price key. G13s has different distribution
-  rates for summer/winter and working/free days, so keys can be finer than
-  zones.
-* ``zone``: the energy (seller) zone, e.g. ``przedpoludniowa``.
-
-Custom schedules use a small line format, one rule per line::
-
-    przedpoludniowa: dni=robocze godz=7-13
-    popoludniowa: msc=4-9 dni=robocze godz=19-22
-    popoludniowa: msc=10-3 dni=robocze godz=16-21
-    pozostala: *
-
-``msc`` takes month ranges (``10-3`` wraps over the new year) or lists,
-``dni`` takes ``robocze``, ``wolne`` or ``wszystkie`` and ``godz`` takes hour
-windows such as ``13-15,22-6``. A rule may set ``energia=<zone>`` when its
-key and energy zone differ. The last rule should be a catch-all (``*``).
+No tariff data ships with the integration: hours and prices are the user's.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import lru_cache
 import re
+from typing import Any
 
 DAYS_ALL = "all"
 DAYS_WORK = "work"
 DAYS_FREE = "free"
+DAY_KINDS = (DAYS_ALL, DAYS_WORK, DAYS_FREE)
 
-_DAYS_ALIASES = {
-    "wszystkie": DAYS_ALL,
-    "all": DAYS_ALL,
-    "robocze": DAYS_WORK,
-    "work": DAYS_WORK,
-    "workday": DAYS_WORK,
-    "wolne": DAYS_FREE,
-    "free": DAYS_FREE,
-    "weekend": DAYS_FREE,
-}
+MONTHS_PL = (
+    "styczeń", "luty", "marzec", "kwiecień", "maj", "czerwiec",
+    "lipiec", "sierpień", "wrzesień", "październik", "listopad", "grudzień",
+)
+MONTHS_ROMAN = ("I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII")
+DAYS_PL = {DAYS_ALL: "wszystkie dni", DAYS_WORK: "dni robocze", DAYS_FREE: "dni wolne"}
+
+SLOT_MINUTES = 15
+DAY_MINUTES = 24 * 60
 
 
 def easter_sunday(year: int) -> date:
@@ -85,19 +72,72 @@ def polish_holidays(year: int) -> frozenset[date]:
 
 
 def is_free_day(day: date) -> bool:
+    """Saturday, Sunday or a statutory holiday."""
     return day.weekday() >= 5 or day in polish_holidays(day.year)
+
+
+_HM = r"(\d{1,2})(?:[:.](\d{2}))?"
+_WINDOW_RE = re.compile(rf"^{_HM}\s*-\s*{_HM}$")
+
+
+def parse_windows(spec: str | None) -> tuple[tuple[int, int], ...]:
+    """Parse "7-13, 16:30-21" into minute ranges; empty means the whole day.
+
+    A window may wrap past midnight ("22-6"); "24" is accepted as an end.
+    """
+    out: list[tuple[int, int]] = []
+    for part in (spec or "").replace(";", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        match = _WINDOW_RE.match(part)
+        if not match:
+            raise ValueError(part)
+        h1, m1, h2, m2 = match.groups()
+        start = int(h1) * 60 + int(m1 or 0)
+        end = int(h2) * 60 + int(m2 or 0)
+        if start >= DAY_MINUTES or end > DAY_MINUTES or start == end or int(m1 or 0) > 59 or int(m2 or 0) > 59:
+            raise ValueError(part)
+        out.append((start, end % DAY_MINUTES))
+    return tuple(out)
+
+
+def format_windows(windows: tuple[tuple[int, int], ...]) -> str:
+    def fmt(minute: int) -> str:
+        h, m = divmod(minute, 60)
+        return f"{h}" if m == 0 else f"{h}:{m:02d}"
+
+    return ", ".join(f"{fmt(a)}-{fmt(b) if b else 24}" for a, b in windows)
+
+
+def format_months(months: frozenset[int] | None) -> str:
+    """Compact month list in Roman numerals, ranges wrapping over the new year."""
+    if not months or len(months) == 12:
+        return "cały rok"
+    runs: list[list[int]] = []
+    for m in range(1, 13):
+        if m in months:
+            if runs and runs[-1][-1] == m - 1:
+                runs[-1].append(m)
+            else:
+                runs.append([m])
+    if len(runs) > 1 and runs[0][0] == 1 and runs[-1][-1] == 12:
+        runs[0] = runs.pop() + runs[0]
+    return ", ".join(
+        MONTHS_ROMAN[r[0] - 1] if len(r) == 1 else f"{MONTHS_ROMAN[r[0] - 1]}–{MONTHS_ROMAN[r[-1] - 1]}" for r in runs
+    )
 
 
 @dataclass(frozen=True)
 class Rule:
-    key: str
-    zone: str
+    key: str  # stable zone id
+    zone: str  # zone name shown to the user
     months: frozenset[int] | None = None
     days: str = DAYS_ALL
-    windows: tuple[tuple[int, int], ...] = ()  # minutes from midnight, end exclusive
+    windows: tuple[tuple[int, int], ...] = ()
 
-    def matches(self, local: datetime, free_day: bool) -> bool:
-        if self.months is not None and local.month not in self.months:
+    def matches_minute(self, month: int, free_day: bool, minute: int) -> bool:
+        if self.months is not None and month not in self.months:
             return False
         if self.days == DAYS_WORK and free_day:
             return False
@@ -105,19 +145,31 @@ class Rule:
             return False
         if not self.windows:
             return True
-        minute = local.hour * 60 + local.minute
         for start, end in self.windows:
-            if start <= end:
+            if start < end:
                 if start <= minute < end:
                     return True
             elif minute >= start or minute < end:
                 return True
         return False
 
+    def matches(self, local: datetime, free_day: bool) -> bool:
+        return self.matches_minute(local.month, free_day, local.hour * 60 + local.minute)
+
+    @property
+    def size(self) -> int:
+        """How much of the year the rule covers (months × day kinds × minutes)."""
+        months = len(self.months) if self.months else 12
+        days = 2 if self.days == DAYS_ALL else 1
+        minutes = DAY_MINUTES
+        if self.windows:
+            minutes = sum((end - start) % DAY_MINUTES or DAY_MINUTES for start, end in self.windows)
+        return months * days * minutes
+
 
 @dataclass(frozen=True)
 class Schedule:
-    rules: tuple[Rule, ...]
+    rules: tuple[Rule, ...]  # narrowest first
 
     def rule_at(self, local: datetime) -> Rule:
         free = is_free_day(local.date())
@@ -134,255 +186,68 @@ class Schedule:
     def zones(self) -> list[str]:
         return list(dict.fromkeys(r.zone for r in self.rules))
 
-
-_HM = r"(\d{1,2})(?::(\d{2}))?"
-_WINDOW_RE = re.compile(rf"^{_HM}-{_HM}$")
-
-
-def parse_windows(spec: str) -> tuple[tuple[int, int], ...]:
-    out = []
-    for part in spec.split(","):
-        part = part.strip()
-        if not part:
-            continue
-        match = _WINDOW_RE.match(part)
-        if not match:
-            raise ValueError(f"Nieprawidłowe godziny: {part!r}")
-        h1, m1, h2, m2 = match.groups()
-        start = int(h1) * 60 + int(m1 or 0)
-        end = int(h2) * 60 + int(m2 or 0)
-        if start > 24 * 60 or end > 24 * 60:
-            raise ValueError(f"Nieprawidłowe godziny: {part!r}")
-        out.append((start, end % (24 * 60) if end == 24 * 60 else end))
-    return tuple(out)
+    def gaps(self, limit: int = 6) -> list[str]:
+        """Human-readable times no zone covers, e.g. "I–III, dni wolne: 0-7"."""
+        found: dict[tuple[bool, str], list[int]] = {}
+        for month in range(1, 13):
+            for free in (False, True):
+                missing = [
+                    minute
+                    for minute in range(0, DAY_MINUTES, SLOT_MINUTES)
+                    if not any(r.matches_minute(month, free, minute) for r in self.rules)
+                ]
+                if missing:
+                    found.setdefault((free, _ranges(missing)), []).append(month)
+        out = []
+        for (free, hours), months in found.items():
+            kind = DAYS_PL[DAYS_FREE if free else DAYS_WORK]
+            out.append(f"{format_months(frozenset(months))}, {kind}: {hours}")
+        return out[:limit]
 
 
-def parse_months(spec: str) -> frozenset[int]:
-    months: set[int] = set()
-    for part in spec.split(","):
-        part = part.strip()
-        if "-" in part:
-            a, b = (int(x) for x in part.split("-", 1))
-            m = a
-            while True:
-                months.add(m)
-                if m == b:
-                    break
-                m = m % 12 + 1
-        elif part:
-            months.add(int(part))
-    if not months or any(not 1 <= m <= 12 for m in months):
-        raise ValueError(f"Nieprawidłowe miesiące: {spec!r}")
-    return frozenset(months)
+def _ranges(minutes: list[int]) -> str:
+    runs: list[list[int]] = []
+    for m in minutes:
+        if runs and runs[-1][1] == m:
+            runs[-1][1] = m + SLOT_MINUTES
+        else:
+            runs.append([m, m + SLOT_MINUTES])
+    return format_windows(tuple((a, b % DAY_MINUTES) for a, b in runs))
 
 
-_KEY_RE = re.compile(r"^[a-z0-9_]+$")
+# --- zones as stored in the config entry -------------------------------------
+
+ZONE_ID = "id"
+ZONE_NAME = "name"
+ZONE_ENERGY = "energy_price"
+ZONE_DIST = "dist_price"
+ZONE_MONTHS = "months"
+ZONE_DAYS = "days"
+ZONE_HOURS = "hours"
 
 
-def parse_schedule(text: str) -> Schedule:
-    """Parse the line format described in the module docstring."""
-    rules: list[Rule] = []
-    for raw in text.splitlines():
-        line = raw.split("#", 1)[0].strip()
-        if not line:
-            continue
-        if ":" not in line:
-            raise ValueError(f"Brak dwukropka: {line!r}")
-        key, rest = (s.strip() for s in line.split(":", 1))
-        if not _KEY_RE.match(key):
-            raise ValueError(f"Nazwa strefy może mieć tylko małe litery, cyfry i _: {key!r}")
-        zone, months, days, windows = key, None, DAYS_ALL, ()
-        for token in rest.split():
-            if token == "*":
-                continue
-            name, _, value = token.partition("=")
-            if name in ("msc", "months"):
-                months = parse_months(value)
-            elif name in ("dni", "days"):
-                if value not in _DAYS_ALIASES:
-                    raise ValueError(f"Nieznany rodzaj dni: {value!r}")
-                days = _DAYS_ALIASES[value]
-            elif name in ("godz", "hours"):
-                windows = parse_windows(value)
-            elif name in ("energia", "zone"):
-                if not _KEY_RE.match(value):
-                    raise ValueError(f"Nieprawidłowa strefa energii: {value!r}")
-                zone = value
-            else:
-                raise ValueError(f"Nieznany element: {token!r}")
-        rules.append(Rule(key=key, zone=zone, months=months, days=days, windows=windows))
-    if not rules:
-        raise ValueError("Pusty harmonogram stref")
-    last = rules[-1]
-    if last.months is not None or last.days != DAYS_ALL or last.windows:
-        raise ValueError("Ostatnia reguła musi obejmować cały czas (np. 'pozostala: *')")
-    return Schedule(tuple(rules))
-
-
-def format_schedule(schedule: Schedule) -> str:
-    def fmt_min(m: int) -> str:
-        h, mm = divmod(m, 60)
-        return f"{h}" if mm == 0 else f"{h}:{mm:02d}"
-
-    def fmt_months(months: frozenset[int]) -> str:
-        return ",".join(str(m) for m in sorted(months))
-
-    days_out = {DAYS_WORK: "robocze", DAYS_FREE: "wolne"}
-    lines = []
-    for rule in schedule.rules:
-        parts = []
-        if rule.months is not None:
-            parts.append(f"msc={fmt_months(rule.months)}")
-        if rule.days in days_out:
-            parts.append(f"dni={days_out[rule.days]}")
-        if rule.windows:
-            parts.append("godz=" + ",".join(f"{fmt_min(a)}-{fmt_min(b) if b else 24}" for a, b in rule.windows))
-        if rule.zone != rule.key:
-            parts.append(f"energia={rule.zone}")
-        lines.append(f"{rule.key}: {' '.join(parts) or '*'}")
-    return "\n".join(lines)
-
-
-# --- Presets ----------------------------------------------------------------
-
-SUMMER = "4-9"
-WINTER = "10-3"
-
-
-def _gross_to_net(value: float, digits: int = 4) -> float:
-    """Net rate from a gross one; per-kWh rates have 4 decimals, monthly fees 2."""
-    return round(value / 1.23, digits)
-
-
-@dataclass(frozen=True)
-class Preset:
-    """Distribution tariff of one operator and group.
-
-    Rates are net (PLN), as on the operator's tariff; the seller's energy
-    prices are not part of a preset because they depend on the contract.
-    """
-
-    id: str
-    operator: str
-    group: str
-    schedule_text: str
-    dist_rates: dict[str, float]  # net PLN/kWh by schedule key
-    quality: float = 0.0
-    oze: float = 0.0
-    cogeneration: float = 0.0
-    network_fixed: dict[int, float] = field(default_factory=dict)  # by phases, net PLN/month
-    subscription: dict[int, float] = field(default_factory=dict)  # by billing cycle months
-    capacity: tuple[float, ...] = ()  # by annual consumption tier, net PLN/month
-    source: str = ""
-    verified: bool = False
-
-    @property
-    def schedule(self) -> Schedule:
-        return parse_schedule(self.schedule_text)
-
-
-# TAURON Dystrybucja, taryfa na 2026 r. (stosowana od 1.02.2026). Stawki
-# przepisane z "Informacja o stawkach brutto usług dystrybucji ... na rok
-# 2026" i przeliczone na netto (/1,23); zgadzają się ze stawkami netto
-# z taryfy do 0,0001 zł.
-_TAURON_SOURCE = (
-    "https://www.tauron-dystrybucja.pl/-/media/offer-documents/dystrybucja/aktualna-taryfa/"
-    "stawki-brutto-w-grupach-g-na-rok-2026.ashx"
-)
-_TAURON_COMMON = {
-    "quality": _gross_to_net(0.0408),
-    "oze": _gross_to_net(0.0090),
-    "cogeneration": _gross_to_net(0.0037),
-    "network_fixed": {1: _gross_to_net(9.08, 2), 3: _gross_to_net(13.36, 2)},
-    "subscription": {
-        1: _gross_to_net(5.61, 2),
-        2: _gross_to_net(2.80, 2),
-        6: _gross_to_net(0.93, 2),
-        12: _gross_to_net(0.47, 2),
-    },
-    "capacity": tuple(_gross_to_net(v, 2) for v in (5.28, 12.68, 21.13, 29.58)),
-    "source": _TAURON_SOURCE,
-}
-
-CAPACITY_TIERS = ("<500", "500-1200", "1200-2800", ">2800")  # kWh / rok
-
-PRESETS: dict[str, Preset] = {
-    p.id: p
-    for p in (
-        Preset(
-            id="tauron_g11",
-            operator="TAURON Dystrybucja",
-            group="G11",
-            schedule_text="calodobowa: *",
-            dist_rates={"calodobowa": _gross_to_net(0.3031)},
-            **_TAURON_COMMON,
-        ),
-        Preset(
-            id="tauron_g12",
-            operator="TAURON Dystrybucja",
-            group="G12",
-            schedule_text="nocna: godz=13-15,22-6\ndzienna: *",
-            dist_rates={"dzienna": _gross_to_net(0.3494), "nocna": _gross_to_net(0.0686)},
-            **_TAURON_COMMON,
-        ),
-        Preset(
-            id="tauron_g12w",
-            operator="TAURON Dystrybucja",
-            group="G12w",
-            schedule_text="nocna: dni=wolne\nnocna: godz=13-15,22-6\ndzienna: *",
-            dist_rates={"dzienna": _gross_to_net(0.4057), "nocna": _gross_to_net(0.0630)},
-            **_TAURON_COMMON,
-        ),
-        Preset(
-            id="tauron_g13",
-            operator="TAURON Dystrybucja",
-            group="G13",
-            schedule_text=(
-                "przedpoludniowa: dni=robocze godz=7-13\n"
-                f"popoludniowa: msc={SUMMER} dni=robocze godz=19-22\n"
-                f"popoludniowa: msc={WINTER} dni=robocze godz=16-21\n"
-                "pozostala: *"
-            ),
-            dist_rates={
-                "przedpoludniowa": _gross_to_net(0.2710),
-                "popoludniowa": _gross_to_net(0.4795),
-                "pozostala": _gross_to_net(0.0482),
-            },
-            **_TAURON_COMMON,
-        ),
-        Preset(
-            id="tauron_g13s",
-            operator="TAURON Dystrybucja",
-            group="G13s",
-            # Godziny stref wg zapowiedzi taryfy (GLOBEnergia, 06.2025):
-            # dzienna pozaszczytowa lato 9-17 / zima 10-15, dzienna szczytowa
-            # lato 7-9 i 17-21 / zima 7-10 i 15-21, nocna 21-7. Stawki
-            # dystrybucji różnią się porą roku i rodzajem dnia.
-            schedule_text=(
-                "nocna: godz=21-7\n"
-                f"pozaszczytowa_lato_robocze: msc={SUMMER} dni=robocze godz=9-17 energia=pozaszczytowa\n"
-                f"pozaszczytowa_lato_wolne: msc={SUMMER} dni=wolne godz=9-17 energia=pozaszczytowa\n"
-                f"pozaszczytowa_zima_robocze: msc={WINTER} dni=robocze godz=10-15 energia=pozaszczytowa\n"
-                f"pozaszczytowa_zima_wolne: msc={WINTER} dni=wolne godz=10-15 energia=pozaszczytowa\n"
-                f"szczytowa_lato_robocze: msc={SUMMER} dni=robocze energia=szczytowa\n"
-                f"szczytowa_lato_wolne: msc={SUMMER} dni=wolne energia=szczytowa\n"
-                f"szczytowa_zima_robocze: msc={WINTER} dni=robocze energia=szczytowa\n"
-                "szczytowa_zima_wolne: energia=szczytowa"
-            ),
-            dist_rates={
-                "nocna": _gross_to_net(0.1346),
-                "pozaszczytowa_lato_robocze": _gross_to_net(0.1230),
-                "pozaszczytowa_lato_wolne": _gross_to_net(0.0492),
-                "pozaszczytowa_zima_robocze": _gross_to_net(0.2459),
-                "pozaszczytowa_zima_wolne": _gross_to_net(0.1476),
-                "szczytowa_lato_robocze": _gross_to_net(0.3496),
-                "szczytowa_lato_wolne": _gross_to_net(0.1446),
-                "szczytowa_zima_robocze": _gross_to_net(0.4098),
-                "szczytowa_zima_wolne": _gross_to_net(0.2411),
-            },
-            **_TAURON_COMMON,
-        ),
+def rule_from_zone(zone: dict[str, Any]) -> Rule:
+    months = {int(m) for m in zone.get(ZONE_MONTHS) or []}
+    days = zone.get(ZONE_DAYS) or DAYS_ALL
+    return Rule(
+        key=str(zone[ZONE_ID]),
+        zone=str(zone[ZONE_NAME]),
+        months=frozenset(months) if months and len(months) < 12 else None,
+        days=days if days in DAY_KINDS else DAYS_ALL,
+        windows=parse_windows(zone.get(ZONE_HOURS)),
     )
-}
 
-CUSTOM_PRESET = "custom"
+
+def schedule_from_zones(zones: list[dict[str, Any]]) -> Schedule:
+    """Build a schedule; the narrowest rule is tried first (stable for ties)."""
+    if not zones:
+        raise ValueError("no zones")
+    rules = [rule_from_zone(z) for z in zones]
+    return Schedule(tuple(sorted(rules, key=lambda r: r.size)))
+
+
+def describe_zone(zone: dict[str, Any]) -> str:
+    """One line for lists in the config UI."""
+    rule = rule_from_zone(zone)
+    hours = format_windows(rule.windows) if rule.windows else "cała doba"
+    return f"{format_months(rule.months)} · {DAYS_PL[rule.days]} · {hours}"

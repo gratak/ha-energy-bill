@@ -1,0 +1,892 @@
+/*
+ * Energy Bill card: the bill for the operator's billing period, in glass.
+ *
+ * Data comes from the energy_bill.get_bills service (all periods, forecast,
+ * meter comparison); the forecast sensor only tells the card which config
+ * entry to read and when the data changed.
+ */
+
+const CARD_VERSION = "0.2.0";
+
+const I18N = {
+  pl: {
+    title: "Rachunek za prąd",
+    forecast: "Prognoza rachunku",
+    so_far: "Do zapłaty dotychczas",
+    closed: "Rachunek za okres",
+    tab_forecast: "Prognoza",
+    tab_so_far: "Dotychczas",
+    current: "bieżący okres",
+    day_of: (d, n) => `dzień ${d} z ${n}`,
+    so_far_short: "dotychczas",
+    usage: "Zużycie z sieci",
+    exported: (v) => `oddano ${v}`,
+    profit: "Zysk",
+    loss: "Strata",
+    balance: "Bilans PV",
+    balance_hint: "wartość oddanej energii minus koszt energii z sieci",
+    export_value: (v) => `za oddaną ${v}`,
+    offset_value: (v) => `rozliczono ${v}`,
+    deposit: "Depozyt",
+    bank: "Magazyn energii",
+    avg_price: "Średnia cena",
+    deposit_used: (v) => `użyto ${v}`,
+    deposit_added: (v) => `wpłynęło ${v}`,
+    breakdown: "Na co idą pieniądze",
+    energy: "Energia",
+    distribution: "Dystrybucja",
+    fixed: "Opłaty stałe",
+    deposit_minus: "Pokryte z depozytu",
+    offset_minus: "Rozliczone z magazynu",
+    to_pay: "Do zapłaty",
+    zones: "Pobór w strefach",
+    history: "Historia rachunków",
+    history_hint: "Kliknij słupek, żeby zobaczyć okres",
+    forecast_bar: "prognoza",
+    profit_dot: "okres z zyskiem",
+    compare: (d, p) => `Licznik porównawczy: ${d} (${p})`,
+    loading: "Ładowanie rachunku…",
+    no_entity: "Wskaż sensor „Prognoza rachunku” z integracji Energy Bill.",
+    error: "Nie udało się pobrać rachunków",
+    schemes: { net_billing: "Net-billing", net_metering: "Net-metering", none: "Bez PV" },
+    prev: "Poprzedni okres",
+    next: "Następny okres",
+    unpriced: (v) => `${v} bez ceny RCE`,
+    refund: (v) => `zwrot ${v}`,
+  },
+  en: {
+    title: "Electricity bill",
+    forecast: "Bill forecast",
+    so_far: "To pay so far",
+    closed: "Bill for",
+    tab_forecast: "Forecast",
+    tab_so_far: "So far",
+    current: "current period",
+    day_of: (d, n) => `day ${d} of ${n}`,
+    so_far_short: "so far",
+    usage: "Grid usage",
+    exported: (v) => `exported ${v}`,
+    profit: "Profit",
+    loss: "Loss",
+    balance: "PV balance",
+    balance_hint: "exported energy value minus grid energy cost",
+    export_value: (v) => `exports ${v}`,
+    offset_value: (v) => `offset ${v}`,
+    deposit: "Deposit",
+    bank: "Energy bank",
+    avg_price: "Average price",
+    deposit_used: (v) => `used ${v}`,
+    deposit_added: (v) => `added ${v}`,
+    breakdown: "Where the money goes",
+    energy: "Energy",
+    distribution: "Distribution",
+    fixed: "Fixed charges",
+    deposit_minus: "Paid from deposit",
+    offset_minus: "Offset from bank",
+    to_pay: "To pay",
+    zones: "Usage by zone",
+    history: "Bill history",
+    history_hint: "Click a bar to open that period",
+    forecast_bar: "forecast",
+    profit_dot: "period with profit",
+    compare: (d, p) => `Comparison meter: ${d} (${p})`,
+    loading: "Loading the bill…",
+    no_entity: "Pick the “Bill forecast” sensor of the Energy Bill integration.",
+    error: "Could not load bills",
+    schemes: { net_billing: "Net-billing", net_metering: "Net-metering", none: "No PV" },
+    prev: "Previous period",
+    next: "Next period",
+    unpriced: (v) => `${v} without RCE price`,
+    refund: (v) => `refund ${v}`,
+  },
+};
+
+/* Categorical slots in fixed order (validated palette), light / dark steps. */
+const SERIES = {
+  light: ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"],
+  dark: ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"],
+};
+
+const STYLE = `
+  :host { display: block; }
+  ha-card {
+    --eb-text: var(--primary-text-color, #191919);
+    --eb-text-2: var(--secondary-text-color, #666);
+    --eb-good: #0aac23;
+    --eb-good-ink: #006c10;
+    --eb-bad: #dc3c3d;
+    --eb-glass: rgba(255, 255, 255, 0.5);
+    --eb-glass-strong: rgba(255, 255, 255, 0.72);
+    --eb-glass-border: rgba(255, 255, 255, 0.75);
+    --eb-hairline: rgba(25, 25, 25, 0.08);
+    --eb-track: rgba(25, 25, 25, 0.07);
+    --eb-shadow: 0 10px 30px rgba(31, 52, 92, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+    --eb-orb-1: rgba(37, 125, 224, 0.55);
+    --eb-orb-2: rgba(106, 76, 226, 0.42);
+    --eb-orb-3: rgba(0, 184, 148, 0.4);
+    --eb-base: linear-gradient(160deg, #f4f7fd 0%, #eef1fb 55%, #f6f3fd 100%);
+    display: block;
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+    padding: 0;
+    border-radius: var(--ha-card-border-radius, 20px);
+    background: var(--eb-base);
+    border: 1px solid var(--eb-glass-border);
+    box-shadow: var(--eb-shadow);
+    color: var(--eb-text);
+    font-family: var(--paper-font-body1_-_font-family, inherit);
+  }
+  ha-card.dark {
+    --eb-good-ink: #4cd964;
+    --eb-bad: #ff6b6b;
+    --eb-glass: rgba(255, 255, 255, 0.06);
+    --eb-glass-strong: rgba(255, 255, 255, 0.09);
+    --eb-glass-border: rgba(255, 255, 255, 0.12);
+    --eb-hairline: rgba(255, 255, 255, 0.08);
+    --eb-track: rgba(255, 255, 255, 0.08);
+    --eb-shadow: 0 12px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --eb-orb-1: rgba(51, 140, 237, 0.5);
+    --eb-orb-2: rgba(152, 135, 239, 0.38);
+    --eb-orb-3: rgba(0, 168, 136, 0.34);
+    --eb-base: linear-gradient(160deg, #10141f 0%, #141225 55%, #0e1a1c 100%);
+  }
+  .orbs { position: absolute; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
+  .orb { position: absolute; border-radius: 50%; filter: blur(46px); }
+  .orb.o4 { width: 45%; aspect-ratio: 1; top: 48%; right: -18%; background: var(--eb-orb-1); opacity: .7; animation: drift2 30s ease-in-out infinite alternate-reverse; }
+  .orb.o1 { width: 60%; aspect-ratio: 1; top: -22%; left: -14%; background: var(--eb-orb-1); animation: drift1 18s ease-in-out infinite alternate; }
+  .orb.o2 { width: 55%; aspect-ratio: 1; top: 8%; right: -22%; background: var(--eb-orb-2); animation: drift2 22s ease-in-out infinite alternate; }
+  .orb.o3 { width: 70%; aspect-ratio: 1; bottom: -35%; left: 15%; background: var(--eb-orb-3); animation: drift1 26s ease-in-out infinite alternate-reverse; }
+  @keyframes drift1 { to { transform: translate(8%, 6%) scale(1.08); } }
+  @keyframes drift2 { to { transform: translate(-10%, 8%) scale(0.94); } }
+  @media (prefers-reduced-motion: reduce) { .orb { animation: none; } }
+
+  .wrap { padding: 18px 18px 16px; display: grid; gap: 14px; }
+  .glass {
+    background: var(--eb-glass);
+    border: 1px solid var(--eb-glass-border);
+    border-radius: 16px;
+    backdrop-filter: blur(18px) saturate(150%);
+    -webkit-backdrop-filter: blur(18px) saturate(150%);
+  }
+
+  .head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .logo {
+    width: 34px; height: 34px; border-radius: 11px; flex: none;
+    display: grid; place-items: center;
+    background: linear-gradient(135deg, #257de0, #6a4ce2);
+    color: #fff; box-shadow: 0 4px 14px rgba(37, 125, 224, 0.35);
+  }
+  .logo svg { width: 20px; height: 20px; }
+  .titles { min-width: 0; flex: 1; }
+  .title { font-size: 15px; font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chip {
+    font-size: 11px; font-weight: 600; letter-spacing: 0.02em; padding: 4px 9px; border-radius: 999px;
+    background: var(--eb-glass-strong); border: 1px solid var(--eb-glass-border); color: var(--eb-text-2); white-space: nowrap;
+  }
+
+  .nav { display: flex; align-items: center; gap: 6px; }
+  .nav .label { flex: 1; text-align: center; font-size: 13px; color: var(--eb-text-2); font-variant-numeric: tabular-nums; }
+  .nav .label b { color: var(--eb-text); font-weight: 600; }
+  .icon-btn {
+    width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center; cursor: pointer;
+    background: var(--eb-glass); border: 1px solid var(--eb-glass-border); color: var(--eb-text);
+    padding: 0; font: inherit;
+  }
+  .icon-btn:disabled { opacity: 0.35; cursor: default; }
+  .icon-btn svg { width: 16px; height: 16px; }
+  button:focus-visible { outline: 2px solid #257de0; outline-offset: 2px; }
+
+  .hero { padding: 18px 18px 16px; text-align: center; position: relative; }
+  .seg {
+    display: inline-flex; padding: 3px; gap: 2px; border-radius: 999px; margin-bottom: 10px;
+    background: var(--eb-track);
+  }
+  .seg button {
+    border: 0; background: transparent; color: var(--eb-text-2); font: inherit; font-size: 12px; font-weight: 600;
+    padding: 5px 12px; border-radius: 999px; cursor: pointer;
+  }
+  .seg button[aria-pressed="true"] { background: var(--eb-glass-strong); color: var(--eb-text); box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+  .hero .k { font-size: 13px; color: var(--eb-text-2); }
+  .amount { font-size: clamp(40px, 11vw, 54px); font-weight: 650; letter-spacing: -0.02em; line-height: 1.08; margin: 4px 0 2px; }
+  .amount .cur { font-size: 0.45em; font-weight: 600; color: var(--eb-text-2); margin-left: 4px; letter-spacing: 0; }
+  .hero .sub { font-size: 12.5px; color: var(--eb-text-2); }
+  .progress { margin: 14px auto 0; max-width: 340px; }
+  .bar { height: 6px; border-radius: 999px; background: var(--eb-track); overflow: hidden; }
+  .bar > span { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #257de0, #6a4ce2); }
+
+  .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .tile { padding: 12px 12px 11px; min-width: 0; }
+  .tile .k { font-size: 11.5px; color: var(--eb-text-2); display: flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile .v { font-size: 19px; font-weight: 650; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile .v small { font-size: 12px; font-weight: 600; color: var(--eb-text-2); margin-left: 2px; }
+  .tile .s { font-size: 11.5px; color: var(--eb-text-2); margin-top: 2px; line-height: 1.3; }
+  .status { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 650; padding: 2px 7px; border-radius: 999px; margin-top: 6px; }
+  .status svg { width: 12px; height: 12px; }
+  .status.good { color: var(--eb-good-ink); background: rgba(10, 172, 35, 0.14); }
+  .status.bad { color: var(--eb-bad); background: rgba(220, 60, 61, 0.13); }
+  .tile.profit { position: relative; }
+
+  .section { padding: 14px 14px 12px; }
+  .section h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; display: flex; justify-content: space-between; gap: 8px; }
+  .section h3 span { font-weight: 500; color: var(--eb-text-2); font-size: 11.5px; }
+
+  .stack { display: flex; height: 12px; gap: 2px; border-radius: 6px; overflow: hidden; background: var(--eb-track); }
+  .stack > div { height: 100%; min-width: 3px; cursor: default; transition: filter .15s; }
+  .stack > div:first-child { border-radius: 6px 0 0 6px; }
+  .stack > div:last-child { border-radius: 0 6px 6px 0; }
+  .stack > div:only-child { border-radius: 6px; }
+  .stack > div:hover { filter: brightness(1.12); }
+  .legend { display: grid; gap: 6px; margin-top: 11px; }
+  .row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+  .row .sw { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  .row .n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .pct { color: var(--eb-text-2); font-variant-numeric: tabular-nums; width: 42px; text-align: right; }
+  .row .val { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; min-width: 82px; }
+  .row.minus .val { color: var(--eb-good-ink); }
+  .row.total { border-top: 1px solid var(--eb-hairline); padding-top: 7px; margin-top: 2px; font-weight: 650; }
+  .row.total .val { font-weight: 700; }
+  .row .sw.hollow { background: transparent !important; border: 2px dashed var(--eb-good); box-sizing: border-box; }
+
+  .chart { position: relative; }
+  .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .chart .gridline { stroke: var(--eb-hairline); stroke-width: 1; }
+  .chart .tick { fill: var(--eb-text-2); font-size: 10px; font-variant-numeric: tabular-nums; }
+  .chart .hit { fill: transparent; cursor: pointer; }
+  .chart .col:hover .b, .chart .col:focus .b { filter: brightness(1.12); }
+  .chart .col:focus { outline: none; }
+  .chart .col.sel .xl { font-weight: 700; fill: var(--eb-text); }
+  .chart .dot { stroke-width: 2; }
+  .keys { display: flex; gap: 14px; justify-content: center; margin-top: 6px; font-size: 11px; color: var(--eb-text-2); }
+  .keys span { display: inline-flex; align-items: center; gap: 5px; }
+  .k-fc { width: 10px; height: 10px; border-radius: 2px; border: 1.5px dashed var(--c); background: repeating-linear-gradient(45deg, transparent 0 2px, var(--c) 2px 3px); opacity: .8; }
+  .k-dot { width: 7px; height: 7px; border-radius: 50%; background: #0aac23; }
+
+  .tip {
+    position: absolute; z-index: 5; pointer-events: none; min-width: 150px; max-width: 220px;
+    padding: 9px 11px; border-radius: 12px; font-size: 12px; line-height: 1.45;
+    background: var(--eb-glass-strong); border: 1px solid var(--eb-glass-border);
+    backdrop-filter: blur(20px) saturate(160%); -webkit-backdrop-filter: blur(20px) saturate(160%);
+    box-shadow: 0 8px 24px rgba(0,0,0,0.16); color: var(--eb-text);
+    opacity: 0; transform: translateY(4px); transition: opacity .12s, transform .12s;
+  }
+  ha-card.dark .tip { background: rgba(28, 30, 42, 0.86); }
+  .tip.on { opacity: 1; transform: none; }
+  .tip b { font-weight: 650; }
+  .tip .tr { display: flex; justify-content: space-between; gap: 12px; }
+  .tip .tr span:last-child { font-variant-numeric: tabular-nums; font-weight: 600; }
+
+  .foot { font-size: 11.5px; color: var(--eb-text-2); text-align: center; }
+  .msg { padding: 28px 18px; text-align: center; color: var(--eb-text-2); font-size: 13px; }
+  .skeleton { height: 54px; width: 60%; margin: 8px auto; border-radius: 12px; background: var(--eb-track); animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .45; } }
+
+  @container (max-width: 380px) {
+    .tiles { grid-template-columns: 1fr 1fr; }
+    .tile.wide { grid-column: span 2; }
+  }
+  .cq { container-type: inline-size; }
+`;
+
+const ICONS = {
+  bolt: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 4.5 13.2c-.4.5 0 1.3.6 1.3H11l-1 7.5 8.5-11.2c.4-.5 0-1.3-.6-1.3H12l1-7.5Z"/></svg>',
+  left: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>',
+  right: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>',
+  up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg>',
+  down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
+};
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+class EnergyBillCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._data = null;
+    this._error = null;
+    this._selected = null; // period key; null = current
+    this._view = "forecast";
+    this._lastStamp = null;
+    this._fetching = false;
+  }
+
+  static getConfigElement() {
+    return document.createElement("energy-bill-card-editor");
+  }
+
+  static getStubConfig(hass) {
+    return { entity: EnergyBillCard.findEntity(hass) || "" };
+  }
+
+  static findEntity(hass) {
+    if (!hass) return null;
+    return Object.keys(hass.states).find((id) => {
+      const a = hass.states[id].attributes || {};
+      return id.startsWith("sensor.") && a.entry_id && "so_far" in a;
+    });
+  }
+
+  setConfig(config) {
+    this._config = { history_count: 12, show_breakdown: true, show_zones: true, show_history: true, ...config };
+    this._render();
+  }
+
+  getCardSize() {
+    return 9;
+  }
+
+  getGridOptions() {
+    return { columns: 12, min_columns: 6, rows: "auto" };
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    const entity = this._entityId();
+    const state = entity && hass.states[entity];
+    const dark = !!(hass.themes && hass.themes.darkMode);
+    const themeChanged = dark !== this._dark;
+    this._dark = dark;
+    if (state) {
+      const stamp = state.last_updated;
+      if (stamp !== this._lastStamp) {
+        this._lastStamp = stamp;
+        this._fetch();
+      }
+    }
+    if (themeChanged || !this.shadowRoot.firstChild) this._render();
+  }
+
+  connectedCallback() {
+    this._timer = setInterval(() => this._fetch(), 10 * 60 * 1000);
+  }
+
+  disconnectedCallback() {
+    clearInterval(this._timer);
+  }
+
+  get _t() {
+    const lang = (this._hass && (this._hass.locale?.language || this._hass.language)) || "pl";
+    return I18N[lang.startsWith("pl") ? "pl" : "en"];
+  }
+
+  _entityId() {
+    return (this._config && this._config.entity) || EnergyBillCard.findEntity(this._hass);
+  }
+
+  async _fetch() {
+    const hass = this._hass;
+    const entity = this._entityId();
+    if (!hass || !entity || !hass.states[entity] || this._fetching) return;
+    const entryId = hass.states[entity].attributes.entry_id;
+    this._fetching = true;
+    try {
+      const res = await hass.callWS({
+        type: "call_service",
+        domain: "energy_bill",
+        service: "get_bills",
+        service_data: entryId ? { config_entry_id: entryId } : {},
+        return_response: true,
+      });
+      const resp = res.response || {};
+      this._data = resp[entryId] || Object.values(resp)[0] || null;
+      this._error = null;
+    } catch (err) {
+      this._error = err && err.message ? err.message : String(err);
+    } finally {
+      this._fetching = false;
+    }
+    this._render();
+  }
+
+  /* -- formatting ------------------------------------------------------ */
+
+  _locale() {
+    return (this._hass && (this._hass.locale?.language || this._hass.language)) || "pl";
+  }
+
+  _num(v, digits = 2) {
+    return new Intl.NumberFormat(this._locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(v || 0);
+  }
+
+  _money(v, signed = false) {
+    const s = this._num(Math.abs(v), 2) + " zł";
+    if (!signed) return (v < 0 ? "−" : "") + s;
+    return (v > 0.004 ? "+" : v < -0.004 ? "−" : "") + s;
+  }
+
+  _kwh(v) {
+    return this._num(v, v >= 100 ? 0 : 1) + " kWh";
+  }
+
+  _short(iso) {
+    const [y, m, d] = iso.split("-").map(Number);
+    return `${String(d).padStart(2, "0")}.${String(m).padStart(2, "0")}`;
+  }
+
+  _monthLabel(bill) {
+    const [y, m] = bill.start.split("-").map(Number);
+    const name = new Intl.DateTimeFormat(this._locale(), { month: "short" }).format(new Date(y, m - 1, 15));
+    return name.replace(".", "");
+  }
+
+  /* -- view model -------------------------------------------------------- */
+
+  _bills() {
+    return (this._data && this._data.bills) || [];
+  }
+
+  _current() {
+    const bills = this._bills();
+    const last = bills[bills.length - 1];
+    return last && !last.complete ? last : null;
+  }
+
+  _shown() {
+    const bills = this._bills();
+    if (this._selected) {
+      const found = bills.find((b) => b.period === this._selected);
+      if (found) return { bill: found, current: !found.complete };
+    }
+    const cur = this._current();
+    if (cur) {
+      const useForecast = this._view === "forecast" && this._data.forecast;
+      return { bill: useForecast ? this._data.forecast : cur, soFar: cur, current: true, forecast: !!useForecast };
+    }
+    return bills.length ? { bill: bills[bills.length - 1], current: false } : null;
+  }
+
+  /* -- rendering --------------------------------------------------------- */
+
+  _render() {
+    if (!this._config) return;
+    const t = this._t;
+    const root = this.shadowRoot;
+    const dark = this._dark;
+    let body;
+    if (!this._entityId()) body = `<div class="msg">${esc(t.no_entity)}</div>`;
+    else if (this._error && !this._data) body = `<div class="msg">${esc(t.error)}: ${esc(this._error)}</div>`;
+    else if (!this._data) body = `<div class="wrap"><div class="skeleton"></div><div class="msg" style="padding:6px">${esc(t.loading)}</div></div>`;
+    else body = this._body();
+
+    root.innerHTML = `
+      <style>${STYLE}</style>
+      <ha-card class="${dark ? "dark" : ""}">
+        <div class="orbs" aria-hidden="true"><div class="orb o1"></div><div class="orb o2"></div><div class="orb o3"></div><div class="orb o4"></div></div>
+        <div class="cq">${body}</div>
+        <div class="tip" role="tooltip"></div>
+      </ha-card>`;
+    this._wire();
+  }
+
+  _body() {
+    const t = this._t;
+    const data = this._data;
+    const shown = this._shown();
+    const scheme = data.scheme || "net_billing";
+    const title = this._config.title || data.title || t.title;
+    const head = `
+      <div class="head">
+        <div class="logo" aria-hidden="true">${ICONS.bolt}</div>
+        <div class="titles"><div class="title">${esc(title)}</div></div>
+        <div class="chip">${esc(t.schemes[scheme] || scheme)}</div>
+      </div>`;
+    if (!shown) return `<div class="wrap">${head}<div class="msg">${esc(t.loading)}</div></div>`;
+    return `<div class="wrap">
+      ${head}
+      ${this._nav(shown)}
+      ${this._hero(shown)}
+      ${this._tiles(shown, scheme)}
+      ${this._config.show_breakdown ? this._breakdown(shown, scheme) : ""}
+      ${this._config.show_zones ? this._zones(shown) : ""}
+      ${this._config.show_history ? this._history(shown) : ""}
+      ${this._compare(shown)}
+    </div>`;
+  }
+
+  _nav(shown) {
+    const t = this._t;
+    const bills = this._bills();
+    const idx = bills.findIndex((b) => b.period === shown.bill.period);
+    const b = shown.bill;
+    const last = new Date(b.end);
+    last.setDate(last.getDate() - 1);
+    const endIso = `${last.getFullYear()}-${String(last.getMonth() + 1).padStart(2, "0")}-${String(last.getDate()).padStart(2, "0")}`;
+    const label = `<b>${this._short(b.start)} – ${this._short(endIso)}.${endIso.slice(0, 4)}</b>${shown.current ? ` · ${esc(t.current)}` : ""}`;
+    return `<div class="nav">
+      <button class="icon-btn" data-nav="-1" ${idx <= 0 ? "disabled" : ""} aria-label="${esc(t.prev)}">${ICONS.left}</button>
+      <div class="label">${label}</div>
+      <button class="icon-btn" data-nav="1" ${idx < 0 || idx >= bills.length - 1 ? "disabled" : ""} aria-label="${esc(t.next)}">${ICONS.right}</button>
+    </div>`;
+  }
+
+  _hero(shown) {
+    const t = this._t;
+    const b = shown.bill;
+    let label;
+    let sub = "";
+    let progress = "";
+    let seg = "";
+    if (shown.current && shown.soFar) {
+      const hasForecast = !!this._data.forecast;
+      if (hasForecast) {
+        seg = `<div class="seg" role="group">
+          <button data-view="forecast" aria-pressed="${this._view === "forecast"}">${esc(t.tab_forecast)}</button>
+          <button data-view="so_far" aria-pressed="${this._view !== "forecast"}">${esc(t.tab_so_far)}</button>
+        </div>`;
+      }
+      label = shown.forecast ? t.forecast : t.so_far;
+      const days = this._periodDays(b);
+      const elapsed = this._elapsedDays(b);
+      const parts = [t.day_of(Math.min(days, elapsed + 1), days)];
+      if (shown.forecast) parts.unshift(`${t.so_far_short} ${this._money(shown.soFar.to_pay)}`);
+      sub = parts.join(" · ");
+      progress = `<div class="progress"><div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${days}" aria-valuenow="${elapsed}"><span style="width:${Math.min(100, (elapsed / days) * 100).toFixed(1)}%"></span></div></div>`;
+    } else {
+      label = t.closed;
+      sub = b.label || "";
+    }
+    const [int, frac] = this._num(b.to_pay, 2).split(/([,.]\d+)$/).filter(Boolean).concat([""]);
+    return `<div class="hero glass">
+      ${seg}
+      <div class="k">${esc(label)}</div>
+      <div class="amount">${esc(int)}<span style="font-size:.6em">${esc(frac)}</span><span class="cur">zł</span></div>
+      <div class="sub">${esc(sub)}</div>
+      ${progress}
+    </div>`;
+  }
+
+  _periodDays(b) {
+    return Math.round((new Date(b.end) - new Date(b.start)) / 86400000);
+  }
+
+  _elapsedDays(b) {
+    const now = new Date();
+    const start = new Date(b.start + "T00:00:00");
+    return Math.max(0, Math.min(this._periodDays(b), Math.floor((now - start) / 86400000)));
+  }
+
+  _tiles(shown, scheme) {
+    const t = this._t;
+    const b = shown.bill;
+    const usage = `<div class="tile glass">
+      <div class="k">${esc(t.usage)}</div>
+      <div class="v">${this._num(b.imp_kwh, b.imp_kwh >= 100 ? 0 : 1)}<small>kWh</small></div>
+      <div class="s">${scheme !== "none" ? esc(t.exported(this._kwh(b.exp_kwh))) : "&nbsp;"}</div>
+    </div>`;
+
+    let profit = "";
+    if (scheme !== "none") {
+      const bal = b.balance || 0;
+      const good = bal >= 0;
+      const detail = scheme === "net_metering" ? t.offset_value(this._money(b.offset_value)) : t.export_value(this._money(b.export_value));
+      profit = `<div class="tile glass profit" title="${esc(t.balance_hint)}">
+        <div class="k">${esc(t.balance)}</div>
+        <div class="v">${this._money(bal, true)}</div>
+        <div class="s">${esc(detail)}</div>
+        <span class="status ${good ? "good" : "bad"}">${good ? ICONS.up : ICONS.down}${esc(good ? t.profit : t.loss)}</span>
+      </div>`;
+    }
+
+    let third;
+    if (scheme === "net_billing") {
+      third = `<div class="tile glass wide">
+        <div class="k">${esc(t.deposit)}</div>
+        <div class="v">${this._money(b.carry_balance)}</div>
+        <div class="s">${esc(t.deposit_used(this._money(b.deposit_used)))}</div>
+      </div>`;
+    } else if (scheme === "net_metering") {
+      third = `<div class="tile glass wide">
+        <div class="k">${esc(t.bank)}</div>
+        <div class="v">${this._num(b.carry_balance, 1)}<small>kWh</small></div>
+        <div class="s">${esc(t.deposit_added(this._kwh(b.bank_added_kwh)))}</div>
+      </div>`;
+    } else {
+      const avg = b.imp_kwh ? (b.energy + b.distribution) / b.imp_kwh : 0;
+      third = `<div class="tile glass wide">
+        <div class="k">${esc(t.avg_price)}</div>
+        <div class="v">${this._num(avg, 2)}<small>zł/kWh</small></div>
+        <div class="s">&nbsp;</div>
+      </div>`;
+    }
+    return `<div class="tiles">${usage}${profit}${third}</div>`;
+  }
+
+  _palette() {
+    return SERIES[this._dark ? "dark" : "light"];
+  }
+
+  _breakdown(shown, scheme) {
+    const t = this._t;
+    const b = shown.bill;
+    const pal = this._palette();
+    const parts = [
+      { n: t.energy, v: b.energy, c: pal[0] },
+      { n: t.distribution, v: b.distribution, c: pal[1] },
+      { n: t.fixed, v: b.fixed, c: pal[2] },
+    ];
+    const gross = parts.reduce((s, p) => s + p.v, 0) || 1;
+    const segs = parts
+      .filter((p) => p.v > 0)
+      .map((p) => `<div style="flex:${p.v};background:${p.c}" data-tip="${esc(`<b>${p.n}</b><br>${this._money(p.v)} · ${this._num((p.v / gross) * 100, 0)}%`)}"></div>`)
+      .join("");
+    const rows = parts
+      .map((p) => `<div class="row"><span class="sw" style="background:${p.c}"></span><span class="n">${esc(p.n)}</span><span class="pct">${this._num((p.v / gross) * 100, 0)}%</span><span class="val">${this._money(p.v)}</span></div>`)
+      .join("");
+    let minus = "";
+    const covered = scheme === "net_billing" ? b.deposit_used : scheme === "net_metering" ? b.offset_value : 0;
+    if (covered > 0.004) {
+      const label = scheme === "net_billing" ? t.deposit_minus : t.offset_minus;
+      minus = `<div class="row minus"><span class="sw hollow"></span><span class="n">${esc(label)}</span><span class="pct"></span><span class="val">−${this._money(covered)}</span></div>`;
+    }
+    return `<div class="section glass">
+      <h3>${esc(t.breakdown)}</h3>
+      <div class="stack" role="img" aria-label="${esc(t.breakdown)}">${segs}</div>
+      <div class="legend">${rows}${minus}
+        <div class="row total"><span class="sw" style="visibility:hidden"></span><span class="n">${esc(t.to_pay)}</span><span class="pct"></span><span class="val">${this._money(b.to_pay)}</span></div>
+      </div>
+    </div>`;
+  }
+
+  _zones(shown) {
+    const t = this._t;
+    const b = shown.bill;
+    const byZone = b.imp_by_zone || {};
+    const order = (this._data.zones || []).filter((z) => byZone[z] > 0);
+    Object.keys(byZone).forEach((z) => order.includes(z) || !(byZone[z] > 0) || order.push(z));
+    if (order.length < 2) return "";
+    const pal = this._palette();
+    const allZones = this._data.zones || order;
+    // Color follows the zone (its position in the configuration), not its rank.
+    const color = (z) => pal[Math.max(0, allZones.indexOf(z)) % pal.length];
+    const total = order.reduce((s, z) => s + byZone[z], 0) || 1;
+    const segs = order
+      .filter((z) => byZone[z] > 0)
+      .map((z) => `<div style="flex:${byZone[z]};background:${color(z)}" data-tip="${esc(`<b>${esc(z)}</b><br>${this._kwh(byZone[z])} · ${this._num((byZone[z] / total) * 100, 0)}%`)}"></div>`)
+      .join("");
+    const rows = order
+      .map((z) => `<div class="row"><span class="sw" style="background:${color(z)}"></span><span class="n">${esc(z)}</span><span class="pct">${this._num((byZone[z] / total) * 100, 0)}%</span><span class="val">${this._kwh(byZone[z])}</span></div>`)
+      .join("");
+    return `<div class="section glass">
+      <h3>${esc(t.zones)}<span>${this._kwh(total)}</span></h3>
+      <div class="stack" role="img" aria-label="${esc(t.zones)}">${segs}</div>
+      <div class="legend">${rows}</div>
+    </div>`;
+  }
+
+  _history(shown) {
+    const t = this._t;
+    const bills = this._bills().slice(-Math.max(2, Number(this._config.history_count) || 12));
+    if (bills.length < 2) return "";
+    const forecast = this._data.forecast;
+    const values = bills.map((b) => (!b.complete && forecast ? forecast.to_pay : b.to_pay));
+    const max = Math.max(...values, 1);
+    const nice = this._niceMax(max);
+    const W = 320;
+    const H = 132;
+    const top = 8;
+    const bottom = 22;
+    const left = 0;
+    const gutter = 44;
+    const plotW = W - gutter;
+    const plotH = H - top - bottom;
+    const n = bills.length;
+    const slot = (plotW - left) / n;
+    const bw = Math.min(30, slot * 0.62);
+    const pal = this._palette();
+    const accent = pal[0];
+    const y = (v) => top + plotH - (Math.max(0, v) / nice) * plotH;
+    const grid = [0.5, 1]
+      .map((f) => `<line class="gridline" x1="0" x2="${plotW}" y1="${y(nice * f)}" y2="${y(nice * f)}"/><text class="tick" x="${W}" y="${y(nice * f) + 3.5}" text-anchor="end">${this._num(nice * f, 0)} zł</text>`)
+      .join("");
+    const cols = bills
+      .map((b, i) => {
+        const v = values[i];
+        const x = left + slot * i + (slot - bw) / 2;
+        const yy = y(v);
+        const h = Math.max(2, top + plotH - yy);
+        const isForecast = !b.complete && forecast;
+        const sel = b.period === shown.bill.period;
+        const r = Math.min(4, bw / 2);
+        // Rounded data-end, square at the baseline.
+        const path = `M${x},${top + plotH} V${yy + r} Q${x},${yy} ${x + r},${yy} H${x + bw - r} Q${x + bw},${yy} ${x + bw},${yy + r} V${top + plotH} Z`;
+        const fill = isForecast ? "url(#eb-hatch)" : accent;
+        const stroke = isForecast ? `stroke="${accent}" stroke-width="1.5" stroke-dasharray="3 2"` : "";
+        const profitDot = b.balance > 0.004
+          ? `<circle class="dot" cx="${x + bw / 2}" cy="${yy - 7}" r="3.5" fill="#0aac23" stroke="var(--eb-glass-strong)"/>`
+          : "";
+        const tipRows = [
+          [t.to_pay + (isForecast ? ` (${t.forecast_bar})` : ""), this._money(v)],
+          [t.usage, this._kwh(isForecast ? forecast.imp_kwh : b.imp_kwh)],
+        ];
+        if (this._data.scheme !== "none") tipRows.push([b.balance >= 0 ? t.profit : t.loss, this._money(isForecast ? forecast.balance : b.balance, true)]);
+        const tip = `<b>${esc(b.label)}</b>` + tipRows.map(([k, val]) => `<div class="tr"><span>${esc(k)}</span><span>${esc(val)}</span></div>`).join("");
+        return `<g class="col ${sel ? "sel" : ""}" tabindex="0" role="button" data-period="${esc(b.period)}" data-tip="${esc(tip)}" aria-label="${esc(`${b.label}: ${this._money(v)}`)}">
+          <rect class="hit" x="${left + slot * i}" y="0" width="${slot}" height="${H}"/>
+          <path class="b" d="${path}" fill="${fill}" ${stroke} opacity="${sel || !shown.bill ? 1 : 0.55}"/>
+          ${profitDot}
+          <text class="tick xl" x="${x + bw / 2}" y="${H - 6}" text-anchor="middle">${esc(this._monthLabel(b))}</text>
+        </g>`;
+      })
+      .join("");
+    return `<div class="section glass">
+      <h3>${esc(t.history)}</h3>
+      <div class="chart">
+        <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(`${t.history}. ${t.history_hint}`)}">
+          <defs><pattern id="eb-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width="6" height="6" fill="${accent}" opacity="0.18"/><line x1="0" y1="0" x2="0" y2="6" stroke="${accent}" stroke-width="2" opacity="0.6"/>
+          </pattern></defs>
+          ${grid}
+          <line class="gridline" x1="0" x2="${plotW}" y1="${top + plotH}" y2="${top + plotH}"/>
+          ${cols}
+        </svg>
+      </div>
+      <div class="keys">
+        ${forecast ? `<span><i class="k-fc" style="--c:${accent}"></i>${esc(t.forecast_bar)}</span>` : ""}
+        ${this._data.scheme !== "none" ? `<span><i class="k-dot"></i>${esc(t.profit_dot)}</span>` : ""}
+      </div>
+    </div>`;
+  }
+
+  _niceMax(v) {
+    const exp = Math.pow(10, Math.floor(Math.log10(v)));
+    for (const m of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * exp >= v * 1.04) return m * exp;
+    return 10 * exp;
+  }
+
+  _compare(shown) {
+    const t = this._t;
+    const cmp = (this._data.compare || {})[shown.bill.period];
+    if (!cmp || !cmp.imp_kwh) return "";
+    const b = shown.current ? shown.soFar || shown.bill : shown.bill;
+    const diff = b.imp_kwh - cmp.imp_kwh;
+    const pct = (b.imp_kwh / cmp.imp_kwh - 1) * 100;
+    const sign = (v) => (v > 0 ? "+" : v < 0 ? "−" : "");
+    return `<div class="foot">${esc(t.compare(`${sign(diff)}${this._kwh(Math.abs(diff))}`, `${sign(pct)}${this._num(Math.abs(pct), 1)}%`))}</div>`;
+  }
+
+  /* -- interaction ------------------------------------------------------- */
+
+  _wire() {
+    const root = this.shadowRoot;
+    root.querySelectorAll("[data-view]").forEach((el) =>
+      el.addEventListener("click", () => {
+        this._view = el.dataset.view;
+        this._render();
+      })
+    );
+    root.querySelectorAll("[data-nav]").forEach((el) =>
+      el.addEventListener("click", () => {
+        const bills = this._bills();
+        const shown = this._shown();
+        const idx = bills.findIndex((b) => b.period === shown.bill.period) + Number(el.dataset.nav);
+        if (idx >= 0 && idx < bills.length) this._select(bills[idx].period);
+      })
+    );
+    root.querySelectorAll(".col").forEach((el) => {
+      el.addEventListener("click", () => this._select(el.dataset.period));
+      el.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          this._select(el.dataset.period);
+        }
+      });
+    });
+    const tip = root.querySelector(".tip");
+    const card = root.querySelector("ha-card");
+    if (!tip || !card) return;
+    const show = (el, x, y) => {
+      tip.innerHTML = el.dataset.tip;
+      tip.classList.add("on");
+      const box = card.getBoundingClientRect();
+      const tw = tip.offsetWidth;
+      const th = tip.offsetHeight;
+      let left = x - box.left - tw / 2;
+      left = Math.max(8, Math.min(box.width - tw - 8, left));
+      let top = y - box.top - th - 12;
+      if (top < 8) top = y - box.top + 16;
+      tip.style.left = `${left}px`;
+      tip.style.top = `${top}px`;
+    };
+    const hide = () => tip.classList.remove("on");
+    root.querySelectorAll("[data-tip]").forEach((el) => {
+      el.addEventListener("pointermove", (ev) => show(el, ev.clientX, ev.clientY));
+      el.addEventListener("pointerleave", hide);
+      el.addEventListener("focus", () => {
+        const r = el.getBoundingClientRect();
+        show(el, r.left + r.width / 2, r.top);
+      });
+      el.addEventListener("blur", hide);
+    });
+  }
+
+  _select(period) {
+    const cur = this._current();
+    this._selected = cur && cur.period === period ? null : period;
+    this._render();
+    const focus = this.shadowRoot.querySelector(`.col[data-period="${CSS.escape(period)}"]`);
+    if (focus && document.activeElement === this) focus.focus();
+  }
+}
+
+class EnergyBillCardEditor extends HTMLElement {
+  setConfig(config) {
+    this._config = { ...config };
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (this._form) this._form.hass = hass;
+    else this._render();
+  }
+
+  _render() {
+    if (!this._hass || !this._config) return;
+    if (!this._form) {
+      this._form = document.createElement("ha-form");
+      this._form.computeLabel = (s) => ({
+        entity: "Sensor „Prognoza rachunku”",
+        title: "Tytuł",
+        history_count: "Liczba okresów w historii",
+        show_breakdown: "Pokaż rozbicie rachunku",
+        show_zones: "Pokaż strefy",
+        show_history: "Pokaż historię",
+      })[s.name] || s.name;
+      this._form.addEventListener("value-changed", (ev) => {
+        this._config = ev.detail.value;
+        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._config }, bubbles: true, composed: true }));
+      });
+      this.appendChild(this._form);
+    }
+    this._form.hass = this._hass;
+    this._form.schema = [
+      { name: "entity", selector: { entity: { domain: "sensor", integration: "energy_bill" } } },
+      { name: "title", selector: { text: {} } },
+      { name: "history_count", selector: { number: { min: 2, max: 24, mode: "slider" } } },
+      {
+        type: "grid",
+        name: "",
+        schema: [
+          { name: "show_breakdown", selector: { boolean: {} } },
+          { name: "show_zones", selector: { boolean: {} } },
+          { name: "show_history", selector: { boolean: {} } },
+        ],
+      },
+    ];
+    this._form.data = { history_count: 12, show_breakdown: true, show_zones: true, show_history: true, ...this._config };
+  }
+}
+
+if (!customElements.get("energy-bill-card")) {
+  customElements.define("energy-bill-card", EnergyBillCard);
+  customElements.define("energy-bill-card-editor", EnergyBillCardEditor);
+  window.customCards = window.customCards || [];
+  window.customCards.push({
+    type: "energy-bill-card",
+    name: "Energy Bill",
+    description: "Rachunek za prąd w okresie rozliczeniowym: prognoza, zużycie, zysk, historia.",
+    preview: true,
+    documentationURL: "https://github.com/gratak/ha-energy-bill",
+  });
+  console.info(`%c ENERGY-BILL-CARD %c ${CARD_VERSION} `, "color:#fff;background:#257de0;border-radius:3px 0 0 3px", "color:#257de0;background:#eef4fd;border-radius:0 3px 3px 0");
+}

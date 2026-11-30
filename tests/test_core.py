@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from custom_components.energy_bill.model import build_scheme, build_tariff, preset_defaults
+from custom_components.energy_bill.model import build_scheme, build_tariff
 from custom_components.energy_bill.periods import BillingPeriod, period_containing, periods_between
 from custom_components.energy_bill.pse import RceTable, parse_rce
 from custom_components.energy_bill.settlement import (
@@ -23,10 +23,11 @@ from custom_components.energy_bill.settlement import (
     Tariff,
 )
 from custom_components.energy_bill.zones import (
-    PRESETS,
-    format_schedule,
+    describe_zone,
+    format_months,
     is_free_day,
-    parse_schedule,
+    parse_windows,
+    schedule_from_zones,
 )
 
 TZ = ZoneInfo("Europe/Warsaw")
@@ -76,60 +77,69 @@ def test_holidays():
     assert is_free_day(date(2026, 4, 6))  # Easter Monday 2026
 
 
-def test_tauron_g13_zones():
-    s = PRESETS["tauron_g13"].schedule
-    assert s.rule_at(local(2026, 11, 30, 8)).zone == "przedpoludniowa"
-    assert s.rule_at(local(2026, 11, 30, 14)).zone == "pozostala"
-    assert s.rule_at(local(2026, 11, 30, 16)).zone == "popoludniowa"
-    assert s.rule_at(local(2026, 11, 30, 21)).zone == "pozostala"
-    # Summer afternoon peak 19-22
-    assert s.rule_at(local(2026, 7, 1, 17)).zone == "pozostala"
-    assert s.rule_at(local(2026, 7, 1, 21)).zone == "popoludniowa"
-    # Weekends and holidays are off-peak all day
-    assert s.rule_at(local(2026, 11, 29, 8)).zone == "pozostala"
-    assert s.rule_at(local(2026, 11, 11, 17)).zone == "pozostala"
+def zone(zid, name, energy=0.5, dist=0.2, months=None, days="all", hours=""):
+    return {"id": zid, "name": name, "energy_price": energy, "dist_price": dist,
+            "months": months or list(range(1, 13)), "days": days, "hours": hours}
 
 
-def test_tauron_g13s_keys():
-    s = PRESETS["tauron_g13s"].schedule
-    r = s.rule_at(local(2026, 7, 5, 12))  # summer Sunday midday
-    assert (r.key, r.zone) == ("pozaszczytowa_lato_wolne", "pozaszczytowa")
-    r = s.rule_at(local(2026, 11, 30, 16))  # winter workday afternoon
-    assert (r.key, r.zone) == ("szczytowa_zima_robocze", "szczytowa")
-    r = s.rule_at(local(2026, 11, 30, 23))
-    assert r.zone == "nocna"
-    assert set(s.keys) == set(PRESETS["tauron_g13s"].dist_rates)
+WINTER = [10, 11, 12, 1, 2, 3]
+SUMMER = [4, 5, 6, 7, 8, 9]
+G13_LIKE = [
+    zone("a", "Pozostałe", 0.4, 0.04),
+    zone("b", "Przedpołudnie", 0.6, 0.22, days="work", hours="7-13"),
+    zone("c", "Popołudnie zima", 0.7, 0.39, months=WINTER, days="work", hours="16-21"),
+    zone("d", "Popołudnie lato", 0.7, 0.39, months=SUMMER, days="work", hours="19-22"),
+]
 
 
-def test_g12_windows_wrap_midnight():
-    s = PRESETS["tauron_g12"].schedule
-    assert s.rule_at(local(2026, 11, 30, 23)).zone == "nocna"
-    assert s.rule_at(local(2026, 11, 30, 5)).zone == "nocna"
-    assert s.rule_at(local(2026, 11, 30, 6)).zone == "dzienna"
-    assert s.rule_at(local(2026, 11, 30, 13, 30)).zone == "nocna"
+def test_user_zones_narrowest_wins():
+    s = schedule_from_zones(G13_LIKE)
+    assert s.rule_at(local(2026, 11, 30, 8)).zone == "Przedpołudnie"
+    assert s.rule_at(local(2026, 11, 30, 14)).zone == "Pozostałe"
+    assert s.rule_at(local(2026, 11, 30, 16)).zone == "Popołudnie zima"
+    assert s.rule_at(local(2026, 11, 30, 21)).zone == "Pozostałe"
+    assert s.rule_at(local(2026, 7, 1, 17)).zone == "Pozostałe"
+    assert s.rule_at(local(2026, 7, 1, 21)).zone == "Popołudnie lato"
+    # Weekends and holidays fall to the catch-all
+    assert s.rule_at(local(2026, 11, 29, 8)).zone == "Pozostałe"
+    assert s.rule_at(local(2026, 11, 11, 17)).zone == "Pozostałe"
+    assert s.gaps() == []
 
 
-def test_schedule_round_trip_and_errors():
-    for preset in PRESETS.values():
-        s = preset.schedule
-        assert parse_schedule(format_schedule(s)) == s
-    with pytest.raises(ValueError):
-        parse_schedule("a: godz=7-13")  # no catch-all
-    with pytest.raises(ValueError):
-        parse_schedule("a: dni=czasem\nb: *")
-    with pytest.raises(ValueError):
-        parse_schedule("A B: *")
+def test_weekend_prices_and_wrapping_hours():
+    zones = [
+        zone("n", "Noc", hours="22-6"),
+        zone("d", "Dzień robocze", days="work"),
+        zone("w", "Dzień weekend", days="free"),
+    ]
+    s = schedule_from_zones(zones)
+    assert s.rule_at(local(2026, 11, 30, 23)).zone == "Noc"
+    assert s.rule_at(local(2026, 11, 30, 5)).zone == "Noc"
+    assert s.rule_at(local(2026, 11, 30, 6)).zone == "Dzień robocze"
+    assert s.rule_at(local(2026, 11, 29, 12)).zone == "Dzień weekend"
+    assert s.rule_at(local(2026, 11, 29, 23)).zone == "Noc"
+    assert s.gaps() == []
 
 
-def test_preset_rates_are_net():
-    d = preset_defaults("tauron_g13", phases=3, period_months=1, capacity_tier=">2800")
-    assert d["dist_przedpoludniowa"] == 0.2203
-    assert d["dist_popoludniowa"] == 0.3898
-    assert d["dist_pozostala"] == 0.0392
-    assert d["network_fixed_fee"] == 10.86
-    assert d["subscription_fee"] == 4.56
-    assert d["capacity_fee"] == 24.05
-    assert d["quality_fee"] == 0.0332
+def test_gaps_are_reported():
+    zones = [zone("a", "Dzień robocze zima", months=WINTER, days="work", hours="6-22")]
+    gaps = schedule_from_zones(zones).gaps()
+    assert "X–III, dni robocze: 0-6, 22-24" in gaps
+    assert "cały rok, dni wolne: 0-24" in gaps
+    assert "IV–IX, dni robocze: 0-24" in gaps
+
+
+def test_parse_windows_and_labels():
+    assert parse_windows("7-13, 16:30-21") == ((420, 780), (990, 1260))
+    assert parse_windows("22-6") == ((1320, 360),)
+    assert parse_windows("0-24") == ((0, 0),)
+    assert parse_windows("") == ()
+    for bad in ("7", "7-7", "25-3", "7:75-9", "a-b"):
+        with pytest.raises(ValueError):
+            parse_windows(bad)
+    assert format_months(frozenset(WINTER)) == "X–III"
+    assert format_months(frozenset(range(1, 13))) == "cały rok"
+    assert describe_zone(G13_LIKE[2]) == "X–III · dni robocze · 16-21"
 
 
 # --- settlement --------------------------------------------------------------
@@ -137,9 +147,9 @@ def test_preset_rates_are_net():
 
 def flat_tariff(energy=0.5, dist=0.3, fixed=20.0, vat=0.23):
     return Tariff(
-        schedule=parse_schedule("calodobowa: *"),
+        schedule=schedule_from_zones([zone("z", "calodobowa")]),
         energy_price={"calodobowa": energy},
-        dist_price={"calodobowa": dist},
+        dist_price={"z": dist},
         fixed_monthly=fixed,
         vat=vat,
     )
@@ -270,21 +280,34 @@ def test_initial_balance_used_first():
 
 def test_build_from_config():
     conf = {
-        "preset": "tauron_g13",
-        "energy_przedpoludniowa": 0.6,
-        "energy_popoludniowa": 0.7,
-        "energy_pozostala": 0.4,
-        **preset_defaults("tauron_g13", 3, 1, ">2800"),
-        "trade_fee": 0,
+        "zones": G13_LIKE,
+        "fixed_monthly": 40,
+        "extra_variable": 0.0435,
         "scheme": "net_billing",
         "sale_mode": "rce",
     }
     tariff = build_tariff(conf)
-    assert tariff.energy_price["popoludniowa"] == 0.7
-    assert tariff.dist_common == pytest.approx(0.0332 + 0.0073 + 0.003)
-    assert tariff.fixed_monthly == pytest.approx(10.86 + 4.56 + 24.05)
+    assert tariff.energy_price["Popołudnie zima"] == 0.7
+    assert tariff.dist_price["c"] == 0.39
+    assert tariff.dist_common == pytest.approx(0.0435)
+    assert tariff.fixed_monthly == 40 and tariff.vat == 0.23
+    assert build_tariff({**conf, "prices_gross": True}).vat == 0
     scheme = build_scheme(conf)
     assert scheme.refund_pct == 0.3 and scheme.deposit_multiplier == 1.23
+
+
+def test_zone_prices_in_bill():
+    tariff = build_tariff({"zones": G13_LIKE, "fixed_monthly": 0, "prices_gross": True})
+    period = BillingPeriod(date(2026, 11, 16), date(2026, 12, 16))
+    hours = [
+        Hour(local(2026, 11, 30, 8).astimezone(timezone.utc), imp=1),  # Przedpołudnie
+        Hour(local(2026, 11, 30, 17).astimezone(timezone.utc), imp=1),  # Popołudnie zima
+        Hour(local(2026, 11, 29, 17).astimezone(timezone.utc), imp=1),  # Sunday: Pozostałe
+    ]
+    bill = Simulator(tariff, Scheme(kind=SCHEME_NONE), TZ).run([period], hours, local(2026, 12, 20))[0][0]
+    assert bill.energy == pytest.approx(0.6 + 0.7 + 0.4)
+    assert bill.distribution == pytest.approx(0.22 + 0.39 + 0.04)
+    assert bill.imp_by_zone == {"Przedpołudnie": 1, "Popołudnie zima": 1, "Pozostałe": 1}
 
 
 # --- PSE ---------------------------------------------------------------------
