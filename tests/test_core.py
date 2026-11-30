@@ -289,6 +289,76 @@ def test_current_period_forecast_scales_usage():
     assert forecast.fixed == pytest.approx(30 * 1.23)
 
 
+def _pattern_hours(start, end, work=1.0, free=2.0, exp=0.0):
+    """Hourly data: ``work`` kWh/h on working days, ``free`` on days off."""
+    out = []
+    t = start.astimezone(timezone.utc)
+    while t < end:
+        free_day = is_free_day(t.astimezone(TZ).date())
+        out.append(Hour(t, imp=free if free_day else work, exp=exp))
+        t += timedelta(hours=1)
+    return out
+
+
+def _expected(start, end, work=1.0, free=2.0):
+    return sum(h.imp for h in _pattern_hours(start, end, work, free))
+
+
+def test_forecast_uses_working_and_free_day_profile():
+    period = BillingPeriod(date(2026, 11, 16), date(2026, 12, 16))
+    now = local(2026, 11, 30, 12)  # Monday noon
+    hours = _pattern_hours(local(2026, 11, 2), now)
+    sim = Simulator(flat_tariff(fixed=0), Scheme(kind=SCHEME_NONE), TZ)
+    bills, forecast = sim.run([period], hours, now)
+    whole = _expected(local(2026, 11, 16), local(2026, 12, 16))
+    assert forecast.forecast_method == "profile" and forecast.profile_days == 14
+    assert forecast.imp_kwh == pytest.approx(whole)
+    assert forecast.estimated_imp_kwh == pytest.approx(whole - bills[0].imp_kwh)
+    # A linear scale-up of the first half would be off: it had a different share of weekends.
+    linear = bills[0].imp_kwh * (30 * 24 + 0) / len([h for h in hours if h.start >= local(2026, 11, 16)])
+    assert abs(linear - whole) > 5
+
+
+def test_forecast_fills_gap_before_start_date():
+    period = BillingPeriod(date(2026, 11, 14), date(2026, 12, 14))  # reading on the 14th
+    now = local(2026, 11, 30, 12)
+    hours = _pattern_hours(local(2026, 11, 16), now)  # data only from the 16th
+    sim = Simulator(flat_tariff(fixed=0), Scheme(kind=SCHEME_NONE), TZ)
+    _bills, forecast = sim.run([period], hours, now)
+    assert forecast.imp_kwh == pytest.approx(_expected(local(2026, 11, 14), local(2026, 12, 14)))
+
+
+def test_forecast_linear_fallback_uses_covered_hours():
+    period = BillingPeriod(date(2026, 11, 1), date(2026, 12, 1))
+    now = local(2026, 11, 25, 12)
+    hours = hours_between(local(2026, 11, 1), local(2026, 11, 6), imp=1.0)  # 5 days, then nothing
+    sim = Simulator(flat_tariff(fixed=0), Scheme(kind=SCHEME_NONE), TZ)
+    _bills, forecast = sim.run([period], hours, now)
+    assert forecast.forecast_method == "linear"
+    assert forecast.imp_kwh == pytest.approx(30 * 24)  # 5 days measured, scaled to all 720 hours
+    assert forecast.estimated_imp_kwh == pytest.approx(forecast.imp_kwh - 5 * 24)
+
+
+def test_forecast_prices_future_exports_at_realized_mean():
+    period = BillingPeriod(date(2026, 6, 16), date(2026, 7, 16))
+    now = local(2026, 6, 30, 0)
+    hours = [Hour(t.start, imp=0.0, exp=2.0 if 10 <= t.start.astimezone(TZ).hour < 14 else 0.0)
+             for t in hours_between(local(2026, 6, 10), now)]
+    known_until = now.astimezone(timezone.utc)
+
+    def rce(start, _end):
+        if start >= known_until:
+            return None  # not published yet
+        return 0.2 if start.astimezone(TZ).hour < 12 else 0.4
+
+    sim = Simulator(flat_tariff(fixed=0), Scheme(kind=SCHEME_NET_BILLING, deposit_multiplier=1.0), TZ, rce=rce)
+    _bills, forecast = sim.run([period], hours, now)
+    assert forecast.exp_unpriced_kwh == 0
+    # 30 days × 4 h × 2 kWh, everything at a mean of 0.30 zł/kWh
+    assert forecast.exp_kwh == pytest.approx(240)
+    assert forecast.export_value == pytest.approx(240 * 0.3)
+
+
 def test_initial_balance_used_first():
     period = BillingPeriod(date(2026, 11, 16), date(2026, 12, 16))
     hours = [Hour(local(2026, 11, 20, 12).astimezone(timezone.utc), imp=10)]

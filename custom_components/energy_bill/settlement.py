@@ -13,9 +13,10 @@ from __future__ import annotations
 import calendar
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
-from datetime import date, datetime, timedelta, tzinfo
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from typing import Any
 
+from .forecast import build_profile
 from .periods import BillingPeriod
 from .zones import Schedule
 
@@ -37,6 +38,7 @@ class Hour:
     start: datetime  # aware, start of the hour
     imp: float = 0.0  # kWh taken from the grid
     exp: float = 0.0  # kWh sent to the grid
+    estimated: bool = False  # filled in by the forecast, not measured
 
 
 @dataclass(frozen=True)
@@ -121,6 +123,12 @@ class PeriodBill:
     # Result
     carry_balance: float = 0.0  # deposit PLN or bank kWh after this period
     to_pay: float = 0.0
+    # Forecast only: how much of it is estimated, and how
+    estimated_imp_kwh: float = 0.0
+    estimated_exp_kwh: float = 0.0
+    estimated_hours: int = 0
+    forecast_method: str | None = None
+    profile_days: int = 0
 
     @property
     def gross_before_settlement(self) -> float:
@@ -161,6 +169,11 @@ class PeriodBill:
             "carry_balance": r(self.carry_balance),
             "balance": r(self.balance),
             "to_pay": r(self.to_pay),
+            "estimated_imp_kwh": k(self.estimated_imp_kwh),
+            "estimated_exp_kwh": k(self.estimated_exp_kwh),
+            "estimated_hours": self.estimated_hours,
+            "forecast_method": self.forecast_method,
+            "profile_days": self.profile_days,
         }
 
 
@@ -183,6 +196,9 @@ class _Usage:
     hours: int = 0
     first: datetime | None = None
     last: datetime | None = None
+    est_imp: float = 0.0
+    est_exp: float = 0.0
+    est_hours: int = 0
 
     @property
     def imp_kwh(self) -> float:
@@ -199,6 +215,9 @@ class _Usage:
             hours=self.hours,
             first=self.first,
             last=self.last,
+            est_imp=self.est_imp * factor,
+            est_exp=self.est_exp * factor,
+            est_hours=self.est_hours,
         )
 
 
@@ -221,11 +240,20 @@ class Simulator:
 
     # -- pricing helpers -------------------------------------------------
 
-    def _usage(self, hours: list[Hour]) -> _Usage:
+    def _usage(self, hours: list[Hour], fallback_price: float | None = None) -> _Usage:
+        """Group energy by zone and value exports.
+
+        ``fallback_price`` prices estimated exports in hours whose RCE is not
+        published yet.
+        """
         usage = _Usage()
         for hour in hours:
             local = hour.start.astimezone(self.tz)
-            if hour.imp or hour.exp:
+            if hour.estimated:
+                usage.est_hours += 1
+                usage.est_imp += hour.imp
+                usage.est_exp += hour.exp
+            elif hour.imp or hour.exp:
                 usage.hours += 1
                 usage.first = usage.first or hour.start
                 usage.last = hour.start
@@ -238,6 +266,8 @@ class Simulator:
                 usage.exp_kwh += hour.exp
                 if self.scheme.kind == SCHEME_NET_BILLING:
                     price = self._sell_price(hour.start, local)
+                    if price is None and hour.estimated:
+                        price = fallback_price
                     if price is None:
                         usage.exp_unpriced_kwh += hour.exp
                     else:
@@ -336,6 +366,54 @@ class Simulator:
         bill.carry_balance = carry.balance
         return bill, carry
 
+    def _forecast(
+        self,
+        period: BillingPeriod,
+        start: datetime,
+        end: datetime,
+        period_hours: list[Hour],
+        all_hours: list[Hour],
+        now: datetime,
+        carry: Carry,
+    ) -> PeriodBill | None:
+        """Bill for the whole current period: measured hours plus estimates.
+
+        Every hour of the period without data (the rest of the period and any
+        gap) gets the profile value for its hour of the day and kind of day.
+        Without enough history for a profile, measured usage is scaled by the
+        share of hours that have data.
+        """
+        profile = build_profile(all_hours, now, self.tz, price=lambda s: self._sell_price(s, s.astimezone(self.tz)))
+        measured = {h.start for h in period_hours}
+        if profile is not None:
+            estimates = []
+            for t in _hour_starts(start, end):
+                if t in measured:
+                    continue
+                imp, exp = profile.at(t.astimezone(self.tz))
+                estimates.append(Hour(t, imp=imp, exp=exp, estimated=True))
+            usage = self._usage(period_hours + estimates, fallback_price=profile.export_price)
+            method = "profile"
+        else:
+            covered = len(measured)
+            if covered < 24:
+                return None
+            all_hours_n = len(_hour_starts(start, end))
+            factor = all_hours_n / covered
+            measured_usage = self._usage(period_hours)
+            usage = measured_usage.scaled(factor)
+            usage.est_imp = measured_usage.imp_kwh * (factor - 1)
+            usage.est_exp = measured_usage.exp_kwh * (factor - 1)
+            usage.est_hours = all_hours_n - covered
+            method = "linear"
+        bill, _ = self.settle(period, [], carry, complete=False, usage=usage)
+        bill.forecast_method = method
+        bill.profile_days = profile.days if profile else 0
+        bill.estimated_imp_kwh = usage.est_imp
+        bill.estimated_exp_kwh = usage.est_exp
+        bill.estimated_hours = usage.est_hours
+        return bill
+
     def run(
         self,
         periods: list[BillingPeriod],
@@ -347,7 +425,7 @@ class Simulator:
 
         The last period is treated as current if ``now`` falls inside it: its
         bill covers data so far (fixed charges prorated) and the forecast
-        scales usage to the whole period.
+        covers the whole period (see ``_forecast``).
         """
         carry = initial.copy() if initial else Carry()
         by_period: dict[str, list[Hour]] = {p.key: [] for p in periods}
@@ -379,11 +457,19 @@ class Simulator:
             usage = self._usage(period_hours)
             bill, _ = self.settle(period, period_hours, carry, complete=False, fixed_fraction=fraction, usage=usage)
             bills.append(bill)
-            if elapsed >= 24 * 3600:
-                forecast, _ = self.settle(
-                    period, period_hours, carry, complete=False, usage=usage.scaled(total / elapsed)
-                )
+            forecast = self._forecast(period, start, end, period_hours, hours, now, carry)
         return bills, forecast
+
+
+def _hour_starts(start: datetime, end: datetime) -> list[datetime]:
+    """UTC starts of every hour in [start, end) (DST-safe)."""
+    t = start.astimezone(timezone.utc)
+    stop = end.astimezone(timezone.utc)
+    out = []
+    while t < stop:
+        out.append(t)
+        t += timedelta(hours=1)
+    return out
 
 
 def _consume(entries: list[Entry], amount: float) -> float:

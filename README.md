@@ -27,7 +27,7 @@ Symulacja rachunku za prąd **w okresie rozliczeniowym operatora**, a nie w mies
 
 | Sensor | Opis |
 |---|---|
-| Prognoza rachunku | Kwota do zapłaty za cały bieżący okres (zużycie dotąd przeskalowane na cały okres). Atrybuty: pełne rozbicie prognozy i stanu bieżącego. |
+| Prognoza rachunku | Kwota do zapłaty za cały bieżący okres (jak liczona: niżej). Atrybuty: pełne rozbicie prognozy i stanu bieżącego, w tym ile kWh jest szacowanych. |
 | Do zapłaty dotychczas | Rachunek za dni, które już minęły (opłaty stałe proporcjonalnie). |
 | Koszt energii / Dystrybucja zmienna / Opłaty stałe | Składniki bieżącego okresu, brutto. |
 | Pobór / Oddanie w okresie | kWh. Pobór ma atrybut `by_zone`. |
@@ -112,11 +112,22 @@ data:
 
 Wszystko zmienisz później w opcjach integracji (menu: Liczniki / Umowa / Rozliczenie / Przedziały / Zapisz).
 
+## Jak liczona jest prognoza
+
+1. Godziny, które już minęły i mają dane z licznika, liczą się tak, jak zmierzono.
+2. Każda godzina okresu **bez danych** (reszta okresu i luki, np. dni przed datą rozpoczęcia taryfy albo przerwa w pracy HA) dostaje **typową wartość dla tej godziny doby**. Jest to średnia z ostatnich 14 dni, liczona osobno dla dni roboczych i wolnych, także z danych sprzed początku okresu.
+3. Szacowane godziny trafiają do przedziałów cenowych według kalendarza, tak jak prawdziwe. Weekendy, święta, szczyty i sezony liczą się więc same.
+4. Szacowana energia oddana jest wyceniana po RCE, jeśli PSE już ją opublikowało (dziś, jutro), a dalej po średniej cenie, jaką faktycznie uzyskałeś w tych 14 dniach.
+5. Opłaty stałe są liczone za cały okres, a całość przechodzi przez normalne rozliczenie (VAT, depozyt lub magazyn).
+
+Gdy w ostatnich 14 dniach nie ma choćby doby danych, prognoza skaluje zmierzone zużycie proporcjonalnie do liczby godzin z danymi. Karta pokazuje pod paskiem postępu, ile kWh prognozy to szacunek i z ilu dni.
+
 ## Ograniczenia
+
+- **Prognoza nie widzi trendu sezonowego.** Przy szybkich zmianach (jesienią rośnie zużycie i spada produkcja PV) 14 dni wstecz lekko się spóźnia.
 
 - **Licznik w HA ≠ licznik operatora.** Najbliżej faktury jest licznik z bilansowaniem wektorowym faz na przyłączu. Falownik potrafi mierzyć inaczej, stąd licznik porównawczy.
 - **Rozdzielczość godzinowa.** Energia oddana w danej godzinie jest wyceniana średnią z czterech kwadransów RCE. Granice przedziałów najlepiej ustawiać na pełnych godzinach, bo w takiej rozdzielczości trafiają dane z recordera.
-- **Prognoza jest liniowa**: zużycie dotąd skalowane na cały okres. Uwzględnianie dni tygodnia i sezonowości to plan na później.
 - RCEm jest szacowana jako średnia dziennych średnich RCE z miesiąca.
 - To symulacja: kolejność zaliczania depozytu, zaokrąglenia i korekty prognoz sprzedawcy mogą się nieco różnić od faktury.
 

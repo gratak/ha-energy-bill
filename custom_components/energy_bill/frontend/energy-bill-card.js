@@ -6,7 +6,7 @@
  * entry to read and when the data changed.
  */
 
-const CARD_VERSION = "0.3.0";
+const CARD_VERSION = "0.3.1";
 
 const I18N = {
   pl: {
@@ -53,6 +53,8 @@ const I18N = {
     next: "Następny okres",
     unpriced: (v) => `${v} bez ceny RCE`,
     refund: (v) => `zwrot ${v}`,
+    estimate_profile: (kwh, days) => `w tym ${kwh} szacowane z typowego dnia roboczego i wolnego (ostatnie ${days} dni)`,
+    estimate_linear: (kwh) => `w tym ${kwh} szacowane proporcjonalnie do dotychczasowego zużycia`,
     reading_btn: "Odczyt",
     reading_title: "Odczyt licznika",
     reading_desc: "Podaj dzień, w którym operator odczytał licznik. Od tego dnia zaczyna się nowy okres rozliczeniowy, a regularny termin w pobliżu zostanie pominięty.",
@@ -110,6 +112,8 @@ const I18N = {
     next: "Next period",
     unpriced: (v) => `${v} without RCE price`,
     refund: (v) => `refund ${v}`,
+    estimate_profile: (kwh, days) => `incl. ${kwh} estimated from a typical working day and day off (last ${days} days)`,
+    estimate_linear: (kwh) => `incl. ${kwh} estimated in proportion to usage so far`,
     reading_btn: "Reading",
     reading_title: "Meter reading",
     reading_desc: "Enter the day the operator read the meter. A new billing period starts that day and a regular boundary nearby is skipped.",
@@ -236,6 +240,7 @@ const STYLE = `
   .amount .cur { font-size: 0.45em; font-weight: 600; color: var(--eb-text-2); margin-left: 4px; letter-spacing: 0; }
   .hero .sub { font-size: 12.5px; color: var(--eb-text-2); }
   .progress { margin: 14px auto 0; max-width: 340px; }
+  .hero .note { font-size: 11.5px; color: var(--eb-text-2); margin: 8px auto 0; max-width: 340px; line-height: 1.35; }
   .bar { height: 6px; border-radius: 999px; background: var(--eb-track); overflow: hidden; }
   .bar > span { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #257de0, #6a4ce2); }
 
@@ -634,7 +639,12 @@ class EnergyBillCard extends HTMLElement {
       const parts = [t.day_of(Math.min(days, elapsed + 1), days)];
       if (shown.forecast) parts.unshift(`${t.so_far_short} ${this._money(shown.soFar.to_pay)}`);
       sub = parts.join(" · ");
-      progress = `<div class="progress"><div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${days}" aria-valuenow="${elapsed}"><span style="width:${Math.min(100, (elapsed / days) * 100).toFixed(1)}%"></span></div></div>`;
+      if (shown.forecast && b.estimated_imp_kwh > 0.05) {
+        const kwh = this._kwh(b.estimated_imp_kwh);
+        const note = b.forecast_method === "profile" ? t.estimate_profile(kwh, b.profile_days) : t.estimate_linear(kwh);
+        progress += `<div class="note">${esc(note)}</div>`;
+      }
+      progress = `<div class="progress"><div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${days}" aria-valuenow="${elapsed}"><span style="width:${Math.min(100, (elapsed / days) * 100).toFixed(1)}%"></span></div></div>` + progress;
     } else {
       label = t.closed;
       sub = b.label || "";
