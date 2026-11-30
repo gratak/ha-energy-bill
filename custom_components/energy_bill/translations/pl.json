@@ -1,0 +1,306 @@
+{
+  "config": {
+    "step": {
+      "meters": {
+        "title": "Liczniki energii",
+        "description": "Wskaż narastające liczniki energii pobranej z sieci i oddanej do sieci. Najlepiej licznik, który bilansuje fazy jak licznik operatora (np. Supla/Zamel MEW-01 „balanced”). Drugi licznik (np. falownik) jest opcjonalny: służy do porównania i wykrywania rozbieżności.",
+        "data": {
+          "name": "Nazwa",
+          "import_entity": "Energia pobrana z sieci",
+          "export_entity": "Energia oddana do sieci",
+          "compare_import_entity": "Licznik porównawczy: pobór",
+          "compare_export_entity": "Licznik porównawczy: oddanie"
+        }
+      },
+      "contract": {
+        "title": "Umowa i rozliczenie",
+        "description": "Okres rozliczeniowy zaczyna się w dniu odczytu licznika (np. TAURON: 16. dnia miesiąca). Data rozpoczęcia to dzień, od którego obowiązuje obecna taryfa lub umowa: wcześniejsze dane są pomijane, a depozyt/magazyn energii liczy się od tej daty.",
+        "data": {
+          "preset": "Operator i taryfa",
+          "scheme": "System rozliczeń",
+          "billing_day": "Dzień rozpoczęcia okresu rozliczeniowego",
+          "period_months": "Długość okresu rozliczeniowego (miesiące)",
+          "start_date": "Data rozpoczęcia taryfy/umowy",
+          "phases": "Liczba faz",
+          "capacity_tier": "Roczne zużycie (próg opłaty mocowej)",
+          "initial_balance": "Saldo na start (depozyt w zł lub magazyn w kWh)"
+        }
+      },
+      "schedule": {
+        "title": "Własny harmonogram stref",
+        "description": "Jedna reguła w linii, pierwsza pasująca wygrywa. Przykład:\n`przedpoludniowa: dni=robocze godz=7-13`\n`popoludniowa: msc=10-3 dni=robocze godz=16-21`\n`pozostala: *`\n\n{error}",
+        "data": {
+          "schedule": "Harmonogram"
+        }
+      },
+      "prices": {
+        "title": "Ceny (netto)",
+        "description": "Wszystkie ceny wpisz NETTO. Ceny energii i opłatę handlową przepisz z umowy ze sprzedawcą. Stawki dystrybucji są wypełnione z taryfy operatora ({preset}); sprawdź je z fakturą.",
+        "data": {
+          "energy_calodobowa": "Cena energii: całodobowa",
+          "dist_calodobowa": "Dystrybucja zmienna: całodobowa",
+          "energy_dzienna": "Cena energii: dzienna (szczytowa)",
+          "dist_dzienna": "Dystrybucja zmienna: dzienna (szczytowa)",
+          "energy_nocna": "Cena energii: nocna (pozaszczytowa)",
+          "dist_nocna": "Dystrybucja zmienna: nocna (pozaszczytowa)",
+          "energy_przedpoludniowa": "Cena energii: szczyt przedpołudniowy",
+          "dist_przedpoludniowa": "Dystrybucja zmienna: szczyt przedpołudniowy",
+          "energy_popoludniowa": "Cena energii: szczyt popołudniowy",
+          "dist_popoludniowa": "Dystrybucja zmienna: szczyt popołudniowy",
+          "energy_pozostala": "Cena energii: pozostałe godziny",
+          "dist_pozostala": "Dystrybucja zmienna: pozostałe godziny",
+          "energy_pozaszczytowa": "Cena energii: dzienna pozaszczytowa",
+          "dist_pozaszczytowa": "Dystrybucja zmienna: dzienna pozaszczytowa",
+          "energy_szczytowa": "Cena energii: dzienna szczytowa",
+          "dist_szczytowa": "Dystrybucja zmienna: dzienna szczytowa",
+          "dist_pozaszczytowa_lato_robocze": "Dystrybucja zmienna: dzienna pozaszczytowa, lato, dni robocze",
+          "dist_pozaszczytowa_lato_wolne": "Dystrybucja zmienna: dzienna pozaszczytowa, lato, dni wolne",
+          "dist_pozaszczytowa_zima_robocze": "Dystrybucja zmienna: dzienna pozaszczytowa, zima, dni robocze",
+          "dist_pozaszczytowa_zima_wolne": "Dystrybucja zmienna: dzienna pozaszczytowa, zima, dni wolne",
+          "dist_szczytowa_lato_robocze": "Dystrybucja zmienna: dzienna szczytowa, lato, dni robocze",
+          "dist_szczytowa_lato_wolne": "Dystrybucja zmienna: dzienna szczytowa, lato, dni wolne",
+          "dist_szczytowa_zima_robocze": "Dystrybucja zmienna: dzienna szczytowa, zima, dni robocze",
+          "dist_szczytowa_zima_wolne": "Dystrybucja zmienna: dzienna szczytowa, zima, dni wolne",
+          "trade_fee": "Opłata handlowa",
+          "quality_fee": "Opłata jakościowa",
+          "oze_fee": "Opłata OZE",
+          "cogeneration_fee": "Opłata kogeneracyjna",
+          "network_fixed_fee": "Opłata sieciowa stała",
+          "subscription_fee": "Opłata abonamentowa",
+          "capacity_fee": "Opłata mocowa",
+          "other_fixed_fee": "Inne opłaty stałe (np. przejściowa)",
+          "excise": "Akcyza (tylko jeśli nie ma jej w cenie energii)",
+          "vat": "VAT",
+          "sale_mode": "Wycena energii oddanej",
+          "deposit_multiplier": "Współczynnik depozytu",
+          "clamp_negative": "Ujemne RCE liczone jako 0",
+          "refund_pct": "Limit zwrotu niewykorzystanego depozytu",
+          "rce_entity": "Sensor ceny RCE (opcjonalnie, zamiast API PSE)",
+          "metering_ratio": "Współczynnik opustu"
+        }
+      }
+    },
+    "error": {
+      "same_entity": "Pobór i oddanie muszą być różnymi licznikami",
+      "invalid_schedule": "Nieprawidłowy harmonogram"
+    },
+    "abort": {}
+  },
+  "options": {
+    "step": {
+      "meters": {
+        "title": "Liczniki energii",
+        "description": "Wskaż narastające liczniki energii pobranej z sieci i oddanej do sieci. Najlepiej licznik, który bilansuje fazy jak licznik operatora (np. Supla/Zamel MEW-01 „balanced”). Drugi licznik (np. falownik) jest opcjonalny: służy do porównania i wykrywania rozbieżności.",
+        "data": {
+          "name": "Nazwa",
+          "import_entity": "Energia pobrana z sieci",
+          "export_entity": "Energia oddana do sieci",
+          "compare_import_entity": "Licznik porównawczy: pobór",
+          "compare_export_entity": "Licznik porównawczy: oddanie"
+        }
+      },
+      "contract": {
+        "title": "Umowa i rozliczenie",
+        "description": "Okres rozliczeniowy zaczyna się w dniu odczytu licznika (np. TAURON: 16. dnia miesiąca). Data rozpoczęcia to dzień, od którego obowiązuje obecna taryfa lub umowa: wcześniejsze dane są pomijane, a depozyt/magazyn energii liczy się od tej daty.",
+        "data": {
+          "preset": "Operator i taryfa",
+          "scheme": "System rozliczeń",
+          "billing_day": "Dzień rozpoczęcia okresu rozliczeniowego",
+          "period_months": "Długość okresu rozliczeniowego (miesiące)",
+          "start_date": "Data rozpoczęcia taryfy/umowy",
+          "phases": "Liczba faz",
+          "capacity_tier": "Roczne zużycie (próg opłaty mocowej)",
+          "initial_balance": "Saldo na start (depozyt w zł lub magazyn w kWh)"
+        }
+      },
+      "schedule": {
+        "title": "Własny harmonogram stref",
+        "description": "Jedna reguła w linii, pierwsza pasująca wygrywa. Przykład:\n`przedpoludniowa: dni=robocze godz=7-13`\n`popoludniowa: msc=10-3 dni=robocze godz=16-21`\n`pozostala: *`\n\n{error}",
+        "data": {
+          "schedule": "Harmonogram"
+        }
+      },
+      "prices": {
+        "title": "Ceny (netto)",
+        "description": "Wszystkie ceny wpisz NETTO. Ceny energii i opłatę handlową przepisz z umowy ze sprzedawcą. Stawki dystrybucji są wypełnione z taryfy operatora ({preset}); sprawdź je z fakturą.",
+        "data": {
+          "energy_calodobowa": "Cena energii: całodobowa",
+          "dist_calodobowa": "Dystrybucja zmienna: całodobowa",
+          "energy_dzienna": "Cena energii: dzienna (szczytowa)",
+          "dist_dzienna": "Dystrybucja zmienna: dzienna (szczytowa)",
+          "energy_nocna": "Cena energii: nocna (pozaszczytowa)",
+          "dist_nocna": "Dystrybucja zmienna: nocna (pozaszczytowa)",
+          "energy_przedpoludniowa": "Cena energii: szczyt przedpołudniowy",
+          "dist_przedpoludniowa": "Dystrybucja zmienna: szczyt przedpołudniowy",
+          "energy_popoludniowa": "Cena energii: szczyt popołudniowy",
+          "dist_popoludniowa": "Dystrybucja zmienna: szczyt popołudniowy",
+          "energy_pozostala": "Cena energii: pozostałe godziny",
+          "dist_pozostala": "Dystrybucja zmienna: pozostałe godziny",
+          "energy_pozaszczytowa": "Cena energii: dzienna pozaszczytowa",
+          "dist_pozaszczytowa": "Dystrybucja zmienna: dzienna pozaszczytowa",
+          "energy_szczytowa": "Cena energii: dzienna szczytowa",
+          "dist_szczytowa": "Dystrybucja zmienna: dzienna szczytowa",
+          "dist_pozaszczytowa_lato_robocze": "Dystrybucja zmienna: dzienna pozaszczytowa, lato, dni robocze",
+          "dist_pozaszczytowa_lato_wolne": "Dystrybucja zmienna: dzienna pozaszczytowa, lato, dni wolne",
+          "dist_pozaszczytowa_zima_robocze": "Dystrybucja zmienna: dzienna pozaszczytowa, zima, dni robocze",
+          "dist_pozaszczytowa_zima_wolne": "Dystrybucja zmienna: dzienna pozaszczytowa, zima, dni wolne",
+          "dist_szczytowa_lato_robocze": "Dystrybucja zmienna: dzienna szczytowa, lato, dni robocze",
+          "dist_szczytowa_lato_wolne": "Dystrybucja zmienna: dzienna szczytowa, lato, dni wolne",
+          "dist_szczytowa_zima_robocze": "Dystrybucja zmienna: dzienna szczytowa, zima, dni robocze",
+          "dist_szczytowa_zima_wolne": "Dystrybucja zmienna: dzienna szczytowa, zima, dni wolne",
+          "trade_fee": "Opłata handlowa",
+          "quality_fee": "Opłata jakościowa",
+          "oze_fee": "Opłata OZE",
+          "cogeneration_fee": "Opłata kogeneracyjna",
+          "network_fixed_fee": "Opłata sieciowa stała",
+          "subscription_fee": "Opłata abonamentowa",
+          "capacity_fee": "Opłata mocowa",
+          "other_fixed_fee": "Inne opłaty stałe (np. przejściowa)",
+          "excise": "Akcyza (tylko jeśli nie ma jej w cenie energii)",
+          "vat": "VAT",
+          "sale_mode": "Wycena energii oddanej",
+          "deposit_multiplier": "Współczynnik depozytu",
+          "clamp_negative": "Ujemne RCE liczone jako 0",
+          "refund_pct": "Limit zwrotu niewykorzystanego depozytu",
+          "rce_entity": "Sensor ceny RCE (opcjonalnie, zamiast API PSE)",
+          "metering_ratio": "Współczynnik opustu"
+        }
+      },
+      "init": {
+        "title": "Liczniki energii",
+        "description": "Wskaż narastające liczniki energii pobranej z sieci i oddanej do sieci. Najlepiej licznik, który bilansuje fazy jak licznik operatora (np. Supla/Zamel MEW-01 „balanced”). Drugi licznik (np. falownik) jest opcjonalny: służy do porównania i wykrywania rozbieżności.",
+        "data": {
+          "name": "Nazwa",
+          "import_entity": "Energia pobrana z sieci",
+          "export_entity": "Energia oddana do sieci",
+          "compare_import_entity": "Licznik porównawczy: pobór",
+          "compare_export_entity": "Licznik porównawczy: oddanie"
+        }
+      }
+    },
+    "error": {
+      "same_entity": "Pobór i oddanie muszą być różnymi licznikami",
+      "invalid_schedule": "Nieprawidłowy harmonogram"
+    }
+  },
+  "selector": {
+    "scheme": {
+      "options": {
+        "net_billing": "Net-billing (depozyt prosumencki)",
+        "net_metering": "Net-metering (opusty)",
+        "none": "Bez fotowoltaiki"
+      }
+    },
+    "period_months": {
+      "options": {
+        "1": "1",
+        "2": "2",
+        "6": "6",
+        "12": "12"
+      }
+    },
+    "phases": {
+      "options": {
+        "1": "1",
+        "3": "3"
+      }
+    },
+    "capacity_tier": {
+      "options": {
+        "<500": "poniżej 500 kWh",
+        "500-1200": "500–1200 kWh",
+        "1200-2800": "1200–2800 kWh",
+        ">2800": "powyżej 2800 kWh"
+      }
+    },
+    "sale_mode": {
+      "options": {
+        "rce": "RCE godzinowa/15-min",
+        "rcem": "RCEm (średnia miesięczna)"
+      }
+    },
+    "metering_ratio": {
+      "options": {
+        "0.8": "0,8 (do 10 kW)",
+        "0.7": "0,7 (powyżej 10 kW)"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "forecast_to_pay": {
+        "name": "Prognoza rachunku"
+      },
+      "to_pay_so_far": {
+        "name": "Do zapłaty dotychczas"
+      },
+      "energy_cost": {
+        "name": "Koszt energii w okresie"
+      },
+      "distribution_cost": {
+        "name": "Dystrybucja zmienna w okresie"
+      },
+      "fixed_charges": {
+        "name": "Opłaty stałe w okresie"
+      },
+      "grid_import": {
+        "name": "Pobór z sieci w okresie"
+      },
+      "grid_export": {
+        "name": "Oddanie do sieci w okresie"
+      },
+      "export_value": {
+        "name": "Wartość energii oddanej w okresie"
+      },
+      "deposit_balance": {
+        "name": "Depozyt prosumencki"
+      },
+      "offset_energy": {
+        "name": "Energia rozliczona w okresie"
+      },
+      "energy_bank": {
+        "name": "Magazyn energii (opusty)"
+      },
+      "period_balance": {
+        "name": "Bilans okresu"
+      },
+      "previous_to_pay": {
+        "name": "Poprzedni rachunek"
+      },
+      "meter_difference": {
+        "name": "Rozbieżność liczników (pobór)"
+      },
+      "tariff_zone": {
+        "name": "Strefa taryfowa"
+      },
+      "buy_price": {
+        "name": "Cena zakupu teraz"
+      },
+      "sell_price": {
+        "name": "Cena sprzedaży teraz"
+      }
+    }
+  },
+  "services": {
+    "get_bills": {
+      "name": "Pobierz rachunki",
+      "description": "Zwraca wszystkie policzone okresy rozliczeniowe i prognozę.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Konfiguracja",
+          "description": "Pomiń, aby zwrócić wszystkie."
+        }
+      }
+    },
+    "refresh": {
+      "name": "Przelicz",
+      "description": "Przelicza rachunki od razu.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Konfiguracja",
+          "description": "Pomiń, aby przeliczyć wszystkie."
+        }
+      }
+    }
+  }
+}

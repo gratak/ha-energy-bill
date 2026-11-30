@@ -1,0 +1,14 @@
+get_bills:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: energy_bill
+refresh:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: energy_bill

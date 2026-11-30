@@ -1,0 +1,398 @@
+"""Bill simulation: prices hourly energy and settles it like the operator does.
+
+Pure Python (no Home Assistant imports). Input is a list of hourly records
+(energy taken from and sent to the grid), output is one ``PeriodBill`` per
+billing period, with the prosumer's deposit (net-billing) or energy bank
+(net-metering) carried from period to period.
+
+Money is PLN; ``*_net`` values exclude VAT, everything else is gross.
+"""
+
+from __future__ import annotations
+
+import calendar
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field, replace
+from datetime import date, datetime, timedelta, tzinfo
+from typing import Any
+
+from .periods import BillingPeriod
+from .zones import Schedule
+
+SCHEME_NET_BILLING = "net_billing"
+SCHEME_NET_METERING = "net_metering"
+SCHEME_NONE = "none"
+
+SALE_RCE = "rce"
+SALE_RCEM = "rcem"
+
+# (hour start, hour end) -> RCE in PLN/kWh for that hour, or None if unknown.
+RceFn = Callable[[datetime, datetime], float | None]
+# "YYYY-MM" -> RCEm in PLN/kWh, or None if unknown.
+RcemFn = Callable[[str], float | None]
+
+
+@dataclass(frozen=True)
+class Hour:
+    start: datetime  # aware, start of the hour
+    imp: float = 0.0  # kWh taken from the grid
+    exp: float = 0.0  # kWh sent to the grid
+
+
+@dataclass(frozen=True)
+class Tariff:
+    schedule: Schedule
+    energy_price: dict[str, float]  # net PLN/kWh by energy zone
+    dist_price: dict[str, float]  # net PLN/kWh by schedule key
+    dist_common: float = 0.0  # quality + OZE + cogeneration, net PLN/kWh
+    excise: float = 0.0  # PLN/kWh, only if not included in the energy price
+    fixed_monthly: float = 0.0  # net PLN/month: trade, network fixed, subscription, capacity, ...
+    vat: float = 0.23
+
+
+@dataclass(frozen=True)
+class Scheme:
+    kind: str = SCHEME_NET_BILLING
+    # Net-billing
+    sale_mode: str = SALE_RCE
+    deposit_multiplier: float = 1.23
+    clamp_negative: bool = True
+    refund_pct: float = 0.3
+    deposit_covers_distribution: bool = False
+    # Net-metering
+    metering_ratio: float = 0.8
+    # Both: deposit / bank entries can be used for 12 months
+    validity_months: int = 12
+
+
+@dataclass
+class Entry:
+    """One deposit (PLN) or bank (kWh) entry."""
+
+    created: str  # period key
+    expires: str  # ISO date; usable for bills of periods starting before it
+    amount: float
+    left: float
+
+    def as_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class Carry:
+    """What a period hands over to the next one."""
+
+    entries: list[Entry] = field(default_factory=list)
+
+    @property
+    def balance(self) -> float:
+        return sum(e.left for e in self.entries)
+
+    def copy(self) -> Carry:
+        return Carry([replace(e) for e in self.entries])
+
+
+@dataclass
+class PeriodBill:
+    period: BillingPeriod
+    complete: bool
+    hours_with_data: int = 0
+    first_data: str | None = None
+    last_data: str | None = None
+    imp_kwh: float = 0.0
+    exp_kwh: float = 0.0
+    imp_by_zone: dict[str, float] = field(default_factory=dict)
+    imp_by_key: dict[str, float] = field(default_factory=dict)
+    # Costs before settlement (gross)
+    energy: float = 0.0
+    distribution: float = 0.0
+    fixed: float = 0.0
+    # Net-billing
+    export_value: float = 0.0
+    exp_unpriced_kwh: float = 0.0
+    deposit_used: float = 0.0
+    deposit_expired: float = 0.0
+    refund: float = 0.0
+    # Net-metering
+    offset_kwh: float = 0.0
+    offset_value: float = 0.0
+    bank_added_kwh: float = 0.0
+    bank_expired_kwh: float = 0.0
+    # Result
+    carry_balance: float = 0.0  # deposit PLN or bank kWh after this period
+    to_pay: float = 0.0
+
+    @property
+    def gross_before_settlement(self) -> float:
+        return self.energy + self.distribution + self.fixed
+
+    @property
+    def balance(self) -> float:
+        """What the PV gave back minus what grid energy cost (economic view)."""
+        if self.offset_value or self.bank_added_kwh:
+            return self.offset_value - self.energy - self.distribution
+        return self.export_value - self.energy
+
+    def as_dict(self) -> dict[str, Any]:
+        r = lambda v: round(v, 2)  # noqa: E731
+        k = lambda v: round(v, 3)  # noqa: E731
+        return {
+            "period": self.period.key,
+            "start": self.period.start.isoformat(),
+            "end": self.period.end.isoformat(),
+            "label": self.period.label(),
+            "complete": self.complete,
+            "hours_with_data": self.hours_with_data,
+            "imp_kwh": k(self.imp_kwh),
+            "exp_kwh": k(self.exp_kwh),
+            "imp_by_zone": {z: k(v) for z, v in self.imp_by_zone.items()},
+            "energy": r(self.energy),
+            "distribution": r(self.distribution),
+            "fixed": r(self.fixed),
+            "export_value": r(self.export_value),
+            "exp_unpriced_kwh": k(self.exp_unpriced_kwh),
+            "deposit_used": r(self.deposit_used),
+            "deposit_expired": r(self.deposit_expired),
+            "refund": r(self.refund),
+            "offset_kwh": k(self.offset_kwh),
+            "offset_value": r(self.offset_value),
+            "bank_added_kwh": k(self.bank_added_kwh),
+            "bank_expired_kwh": k(self.bank_expired_kwh),
+            "carry_balance": r(self.carry_balance),
+            "balance": r(self.balance),
+            "to_pay": r(self.to_pay),
+        }
+
+
+def add_months(day: date, months: int) -> date:
+    index = day.year * 12 + day.month - 1 + months
+    year, month0 = divmod(index, 12)
+    return date(year, month0 + 1, min(day.day, calendar.monthrange(year, month0 + 1)[1]))
+
+
+@dataclass
+class _Usage:
+    """Energy of a period grouped for pricing."""
+
+    imp_by_key: dict[str, float] = field(default_factory=dict)
+    imp_by_zone: dict[str, float] = field(default_factory=dict)
+    zone_of_key: dict[str, str] = field(default_factory=dict)
+    exp_kwh: float = 0.0
+    export_value_raw: float = 0.0  # before deposit multiplier
+    exp_unpriced_kwh: float = 0.0
+    hours: int = 0
+    first: datetime | None = None
+    last: datetime | None = None
+
+    @property
+    def imp_kwh(self) -> float:
+        return sum(self.imp_by_key.values())
+
+    def scaled(self, factor: float) -> _Usage:
+        return _Usage(
+            imp_by_key={k: v * factor for k, v in self.imp_by_key.items()},
+            imp_by_zone={k: v * factor for k, v in self.imp_by_zone.items()},
+            zone_of_key=dict(self.zone_of_key),
+            exp_kwh=self.exp_kwh * factor,
+            export_value_raw=self.export_value_raw * factor,
+            exp_unpriced_kwh=self.exp_unpriced_kwh * factor,
+            hours=self.hours,
+            first=self.first,
+            last=self.last,
+        )
+
+
+class Simulator:
+    def __init__(
+        self,
+        tariff: Tariff,
+        scheme: Scheme,
+        tz: tzinfo,
+        rce: RceFn | None = None,
+        rcem: RcemFn | None = None,
+        period_months: int = 1,
+    ) -> None:
+        self.tariff = tariff
+        self.scheme = scheme
+        self.tz = tz
+        self.rce = rce or (lambda _s, _e: None)
+        self.rcem = rcem or (lambda _m: None)
+        self.period_months = period_months
+
+    # -- pricing helpers -------------------------------------------------
+
+    def _usage(self, hours: list[Hour]) -> _Usage:
+        usage = _Usage()
+        for hour in hours:
+            local = hour.start.astimezone(self.tz)
+            if hour.imp or hour.exp:
+                usage.hours += 1
+                usage.first = usage.first or hour.start
+                usage.last = hour.start
+            if hour.imp > 0:
+                rule = self.tariff.schedule.rule_at(local)
+                usage.imp_by_key[rule.key] = usage.imp_by_key.get(rule.key, 0.0) + hour.imp
+                usage.imp_by_zone[rule.zone] = usage.imp_by_zone.get(rule.zone, 0.0) + hour.imp
+                usage.zone_of_key[rule.key] = rule.zone
+            if hour.exp > 0:
+                usage.exp_kwh += hour.exp
+                if self.scheme.kind == SCHEME_NET_BILLING:
+                    price = self._sell_price(hour.start, local)
+                    if price is None:
+                        usage.exp_unpriced_kwh += hour.exp
+                    else:
+                        usage.export_value_raw += hour.exp * price
+        return usage
+
+    def _sell_price(self, start: datetime, local: datetime) -> float | None:
+        if self.scheme.sale_mode == SALE_RCEM:
+            price = self.rcem(f"{local.year:04d}-{local.month:02d}")
+        else:
+            price = self.rce(start, start + timedelta(hours=1))
+        if price is None:
+            return None
+        return max(0.0, price) if self.scheme.clamp_negative else price
+
+    def _costs(self, imp_by_key: dict[str, float], zone_of_key: dict[str, str]) -> tuple[float, float]:
+        """(energy gross, variable distribution gross) for the given kWh per key."""
+        t = self.tariff
+        energy_net = 0.0
+        dist_net = 0.0
+        for key, kwh in imp_by_key.items():
+            zone = zone_of_key.get(key, key)
+            energy_net += kwh * (t.energy_price.get(zone, 0.0) + t.excise)
+            dist_net += kwh * (t.dist_price.get(key, 0.0) + t.dist_common)
+        return energy_net * (1 + t.vat), dist_net * (1 + t.vat)
+
+    # -- settlement ------------------------------------------------------
+
+    def settle(
+        self,
+        period: BillingPeriod,
+        hours: list[Hour],
+        carry: Carry,
+        complete: bool,
+        fixed_fraction: float = 1.0,
+        usage: _Usage | None = None,
+    ) -> tuple[PeriodBill, Carry]:
+        """Bill one period; ``carry`` is not modified, a new one is returned."""
+        usage = usage or self._usage(hours)
+        carry = carry.copy()
+        t, s = self.tariff, self.scheme
+        bill = PeriodBill(period=period, complete=complete)
+        bill.hours_with_data = usage.hours
+        bill.first_data = usage.first.isoformat() if usage.first else None
+        bill.last_data = usage.last.isoformat() if usage.last else None
+        bill.imp_kwh = usage.imp_kwh
+        bill.exp_kwh = usage.exp_kwh
+        bill.imp_by_zone = dict(usage.imp_by_zone)
+        bill.imp_by_key = dict(usage.imp_by_key)
+        bill.fixed = t.fixed_monthly * self.period_months * fixed_fraction * (1 + t.vat)
+        bill.energy, bill.distribution = self._costs(usage.imp_by_key, usage.zone_of_key)
+
+        expires = add_months(period.start, s.validity_months).isoformat()
+        # Entries are usable while the period starts before their expiry.
+        carry.entries = [e for e in carry.entries if e.left > 1e-9]
+        usable = [e for e in carry.entries if e.expires > period.start.isoformat()]
+
+        if s.kind == SCHEME_NET_BILLING:
+            bill.export_value = usage.export_value_raw * s.deposit_multiplier
+            bill.exp_unpriced_kwh = usage.exp_unpriced_kwh
+            if bill.export_value > 0:
+                entry = Entry(period.key, expires, bill.export_value, bill.export_value)
+                carry.entries.append(entry)
+                usable.append(entry)
+            payable = bill.energy + (bill.distribution if s.deposit_covers_distribution else 0.0)
+            bill.deposit_used = _consume(usable, payable)
+            bill.to_pay = bill.gross_before_settlement - bill.deposit_used
+        elif s.kind == SCHEME_NET_METERING:
+            bill.bank_added_kwh = usage.exp_kwh * s.metering_ratio
+            if bill.bank_added_kwh > 0:
+                entry = Entry(period.key, expires, bill.bank_added_kwh, bill.bank_added_kwh)
+                carry.entries.append(entry)
+                usable.append(entry)
+            bill.offset_kwh = _consume(usable, usage.imp_kwh)
+            # Offset kWh are free of energy and variable distribution charges,
+            # spread across zones in proportion to what was taken.
+            share = 1 - bill.offset_kwh / usage.imp_kwh if usage.imp_kwh else 1.0
+            left_by_key = {k: v * share for k, v in usage.imp_by_key.items()}
+            energy, dist = self._costs(left_by_key, usage.zone_of_key)
+            bill.offset_value = bill.energy + bill.distribution - energy - dist
+            bill.to_pay = energy + dist + bill.fixed
+        else:
+            bill.to_pay = bill.gross_before_settlement
+
+        if complete:
+            # Entries whose 12 months run out before the next period starts.
+            for entry in carry.entries:
+                if entry.left > 1e-9 and entry.expires <= period.end.isoformat():
+                    if s.kind == SCHEME_NET_BILLING:
+                        bill.deposit_expired += entry.left
+                        bill.refund += min(entry.left, entry.amount * s.refund_pct)
+                    else:
+                        bill.bank_expired_kwh += entry.left
+                    entry.left = 0.0
+            carry.entries = [e for e in carry.entries if e.left > 1e-9]
+        bill.carry_balance = carry.balance
+        return bill, carry
+
+    def run(
+        self,
+        periods: list[BillingPeriod],
+        hours: list[Hour],
+        now: datetime,
+        initial: Carry | None = None,
+    ) -> tuple[list[PeriodBill], PeriodBill | None]:
+        """Bill every period in order. Returns (bills, forecast for the current period).
+
+        The last period is treated as current if ``now`` falls inside it: its
+        bill covers data so far (fixed charges prorated) and the forecast
+        scales usage to the whole period.
+        """
+        carry = initial.copy() if initial else Carry()
+        by_period: dict[str, list[Hour]] = {p.key: [] for p in periods}
+        bounds = [
+            (p.key, datetime.combine(p.start, datetime.min.time(), self.tz), datetime.combine(p.end, datetime.min.time(), self.tz))
+            for p in periods
+        ]
+        for hour in hours:
+            for key, start, end in bounds:
+                if start <= hour.start < end:
+                    by_period[key].append(hour)
+                    break
+
+        bills: list[PeriodBill] = []
+        forecast: PeriodBill | None = None
+        now_local = now.astimezone(self.tz)
+        for period, (_key, start, end) in zip(periods, bounds):
+            if start > now_local:
+                break
+            current = now_local < end
+            period_hours = by_period[period.key]
+            if not current:
+                bill, carry = self.settle(period, period_hours, carry, complete=True)
+                bills.append(bill)
+                continue
+            elapsed = (now_local - start).total_seconds()
+            total = (end - start).total_seconds()
+            fraction = min(1.0, max(0.0, elapsed / total))
+            usage = self._usage(period_hours)
+            bill, _ = self.settle(period, period_hours, carry, complete=False, fixed_fraction=fraction, usage=usage)
+            bills.append(bill)
+            if elapsed >= 24 * 3600:
+                forecast, _ = self.settle(
+                    period, period_hours, carry, complete=False, usage=usage.scaled(total / elapsed)
+                )
+        return bills, forecast
+
+
+def _consume(entries: list[Entry], amount: float) -> float:
+    """Take up to ``amount`` from entries, oldest first; return what was taken."""
+    taken = 0.0
+    for entry in sorted(entries, key=lambda e: e.created):
+        if taken >= amount - 1e-12:
+            break
+        use = min(entry.left, amount - taken)
+        entry.left -= use
+        taken += use
+    return taken

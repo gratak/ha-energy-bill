@@ -1,0 +1,311 @@
+"""Tests for the HA-free core: periods, zones, settlement, PSE parsing."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from custom_components.energy_bill.model import build_scheme, build_tariff, preset_defaults
+from custom_components.energy_bill.periods import BillingPeriod, period_containing, periods_between
+from custom_components.energy_bill.pse import RceTable, parse_rce
+from custom_components.energy_bill.settlement import (
+    SALE_RCEM,
+    SCHEME_NET_BILLING,
+    SCHEME_NET_METERING,
+    SCHEME_NONE,
+    Carry,
+    Entry,
+    Hour,
+    Scheme,
+    Simulator,
+    Tariff,
+)
+from custom_components.energy_bill.zones import (
+    PRESETS,
+    format_schedule,
+    is_free_day,
+    parse_schedule,
+)
+
+TZ = ZoneInfo("Europe/Warsaw")
+
+
+def local(y, m, d, h=0, mi=0):
+    return datetime(y, m, d, h, mi, tzinfo=TZ)
+
+
+# --- periods -----------------------------------------------------------------
+
+
+def test_period_16_to_16():
+    p = period_containing(date(2026, 11, 30), billing_day=16)
+    assert p == BillingPeriod(date(2026, 11, 16), date(2026, 12, 16))
+    assert period_containing(date(2026, 11, 15), 16).start == date(2026, 10, 16)
+    assert period_containing(date(2026, 11, 16), 16).start == date(2026, 11, 16)
+    assert p.label() == "16.11.2026–15.12.2026"
+
+
+def test_period_over_new_year_and_short_months():
+    assert period_containing(date(2027, 1, 5), 16) == BillingPeriod(date(2026, 12, 16), date(2027, 1, 16))
+    # Day 31 is clamped to the month's length.
+    assert period_containing(date(2026, 2, 28), 31) == BillingPeriod(date(2026, 2, 28), date(2026, 3, 31))
+
+
+def test_two_month_periods_anchor():
+    p = period_containing(date(2026, 11, 30), 16, months=2, anchor_month=11)
+    assert p == BillingPeriod(date(2026, 11, 16), date(2027, 1, 16))
+    p = period_containing(date(2026, 11, 30), 16, months=2, anchor_month=10)
+    assert p == BillingPeriod(date(2026, 10, 16), date(2026, 12, 16))
+
+
+def test_periods_between():
+    ps = periods_between(date(2026, 9, 1), date(2026, 11, 30), 16)
+    assert [p.start for p in ps] == [date(2026, 8, 16), date(2026, 9, 16), date(2026, 10, 16), date(2026, 11, 16)]
+
+
+# --- zones -------------------------------------------------------------------
+
+
+def test_holidays():
+    assert is_free_day(date(2026, 11, 11))
+    assert is_free_day(date(2026, 12, 24))
+    assert is_free_day(date(2026, 11, 29))  # Sunday
+    assert not is_free_day(date(2026, 11, 30))
+    assert is_free_day(date(2026, 4, 6))  # Easter Monday 2026
+
+
+def test_tauron_g13_zones():
+    s = PRESETS["tauron_g13"].schedule
+    assert s.rule_at(local(2026, 11, 30, 8)).zone == "przedpoludniowa"
+    assert s.rule_at(local(2026, 11, 30, 14)).zone == "pozostala"
+    assert s.rule_at(local(2026, 11, 30, 16)).zone == "popoludniowa"
+    assert s.rule_at(local(2026, 11, 30, 21)).zone == "pozostala"
+    # Summer afternoon peak 19-22
+    assert s.rule_at(local(2026, 7, 1, 17)).zone == "pozostala"
+    assert s.rule_at(local(2026, 7, 1, 21)).zone == "popoludniowa"
+    # Weekends and holidays are off-peak all day
+    assert s.rule_at(local(2026, 11, 29, 8)).zone == "pozostala"
+    assert s.rule_at(local(2026, 11, 11, 17)).zone == "pozostala"
+
+
+def test_tauron_g13s_keys():
+    s = PRESETS["tauron_g13s"].schedule
+    r = s.rule_at(local(2026, 7, 5, 12))  # summer Sunday midday
+    assert (r.key, r.zone) == ("pozaszczytowa_lato_wolne", "pozaszczytowa")
+    r = s.rule_at(local(2026, 11, 30, 16))  # winter workday afternoon
+    assert (r.key, r.zone) == ("szczytowa_zima_robocze", "szczytowa")
+    r = s.rule_at(local(2026, 11, 30, 23))
+    assert r.zone == "nocna"
+    assert set(s.keys) == set(PRESETS["tauron_g13s"].dist_rates)
+
+
+def test_g12_windows_wrap_midnight():
+    s = PRESETS["tauron_g12"].schedule
+    assert s.rule_at(local(2026, 11, 30, 23)).zone == "nocna"
+    assert s.rule_at(local(2026, 11, 30, 5)).zone == "nocna"
+    assert s.rule_at(local(2026, 11, 30, 6)).zone == "dzienna"
+    assert s.rule_at(local(2026, 11, 30, 13, 30)).zone == "nocna"
+
+
+def test_schedule_round_trip_and_errors():
+    for preset in PRESETS.values():
+        s = preset.schedule
+        assert parse_schedule(format_schedule(s)) == s
+    with pytest.raises(ValueError):
+        parse_schedule("a: godz=7-13")  # no catch-all
+    with pytest.raises(ValueError):
+        parse_schedule("a: dni=czasem\nb: *")
+    with pytest.raises(ValueError):
+        parse_schedule("A B: *")
+
+
+def test_preset_rates_are_net():
+    d = preset_defaults("tauron_g13", phases=3, period_months=1, capacity_tier=">2800")
+    assert d["dist_przedpoludniowa"] == 0.2203
+    assert d["dist_popoludniowa"] == 0.3898
+    assert d["dist_pozostala"] == 0.0392
+    assert d["network_fixed_fee"] == 10.86
+    assert d["subscription_fee"] == 4.56
+    assert d["capacity_fee"] == 24.05
+    assert d["quality_fee"] == 0.0332
+
+
+# --- settlement --------------------------------------------------------------
+
+
+def flat_tariff(energy=0.5, dist=0.3, fixed=20.0, vat=0.23):
+    return Tariff(
+        schedule=parse_schedule("calodobowa: *"),
+        energy_price={"calodobowa": energy},
+        dist_price={"calodobowa": dist},
+        fixed_monthly=fixed,
+        vat=vat,
+    )
+
+
+def hours_between(start: datetime, end: datetime, imp=0.0, exp=0.0):
+    out = []
+    t = start.astimezone(timezone.utc)
+    while t < end:
+        out.append(Hour(t, imp, exp))
+        t += timedelta(hours=1)
+    return out
+
+
+def test_no_pv_bill():
+    period = BillingPeriod(date(2026, 10, 16), date(2026, 11, 16))
+    hours = hours_between(local(2026, 10, 16), local(2026, 11, 16), imp=1.0)
+    sim = Simulator(flat_tariff(), Scheme(kind=SCHEME_NONE), TZ)
+    bills, forecast = sim.run([period], hours, local(2026, 12, 1))
+    bill = bills[0]
+    n = len(hours)
+    assert n == 31 * 24 + 1  # DST end adds an hour on 25.10
+    assert bill.complete and forecast is None
+    assert bill.energy == pytest.approx(n * 0.5 * 1.23)
+    assert bill.distribution == pytest.approx(n * 0.3 * 1.23)
+    assert bill.fixed == pytest.approx(20 * 1.23)
+    assert bill.to_pay == pytest.approx(bill.energy + bill.distribution + bill.fixed)
+
+
+def test_net_billing_deposit_carries_summer_surplus():
+    periods = [BillingPeriod(date(2026, 6, 16), date(2026, 7, 16)), BillingPeriod(date(2026, 7, 16), date(2026, 8, 16))]
+    hours = [
+        Hour(local(2026, 6, 20, 12).astimezone(timezone.utc), imp=10, exp=100),
+        Hour(local(2026, 7, 20, 12).astimezone(timezone.utc), imp=100, exp=0),
+    ]
+    sim = Simulator(flat_tariff(fixed=0), Scheme(kind=SCHEME_NET_BILLING), TZ, rce=lambda s, e: 0.4)
+    bills, _ = sim.run(periods, hours, local(2026, 9, 1))
+    june, july = bills
+    assert june.export_value == pytest.approx(100 * 0.4 * 1.23)
+    assert june.deposit_used == pytest.approx(10 * 0.5 * 1.23)
+    # Distribution is never covered by the deposit.
+    assert june.to_pay == pytest.approx(10 * 0.3 * 1.23)
+    assert june.balance > 0
+    assert june.carry_balance == pytest.approx(49.2 - 6.15)
+    # July uses what June left.
+    assert july.deposit_used == pytest.approx(min(43.05, 100 * 0.5 * 1.23))
+    assert july.to_pay == pytest.approx(100 * 0.8 * 1.23 - 43.05)
+    assert july.carry_balance == pytest.approx(0)
+
+
+def test_net_billing_negative_rce_and_unpriced():
+    period = BillingPeriod(date(2026, 6, 16), date(2026, 7, 16))
+    hours = [
+        Hour(local(2026, 6, 20, 12).astimezone(timezone.utc), exp=10),
+        Hour(local(2026, 6, 20, 13).astimezone(timezone.utc), exp=10),
+    ]
+    prices = {local(2026, 6, 20, 12).astimezone(timezone.utc): -0.1}
+    sim = Simulator(flat_tariff(), Scheme(kind=SCHEME_NET_BILLING), TZ, rce=lambda s, e: prices.get(s))
+    bill = sim.run([period], hours, local(2026, 8, 1))[0][0]
+    assert bill.export_value == 0
+    assert bill.exp_unpriced_kwh == 10
+
+
+def test_net_billing_rcem():
+    period = BillingPeriod(date(2026, 6, 16), date(2026, 7, 16))
+    hours = [
+        Hour(local(2026, 6, 20, 12).astimezone(timezone.utc), exp=10),
+        Hour(local(2026, 7, 2, 12).astimezone(timezone.utc), exp=10),
+    ]
+    rcem = {"2026-06": 0.2, "2026-07": 0.3}
+    sim = Simulator(flat_tariff(), Scheme(kind=SCHEME_NET_BILLING, sale_mode=SALE_RCEM), TZ, rcem=rcem.get)
+    bill = sim.run([period], hours, local(2026, 8, 1))[0][0]
+    assert bill.export_value == pytest.approx((10 * 0.2 + 10 * 0.3) * 1.23)
+
+
+def test_deposit_expires_after_12_months_with_refund():
+    periods = periods_between(date(2026, 1, 16), date(2027, 1, 20), 16)
+    hours = [Hour(local(2026, 1, 20, 12).astimezone(timezone.utc), exp=100)]
+    scheme = Scheme(kind=SCHEME_NET_BILLING, deposit_multiplier=1.0, refund_pct=0.2)
+    sim = Simulator(flat_tariff(fixed=0), scheme, TZ, rce=lambda s, e: 1.0)
+    bills, _ = sim.run(periods, hours, local(2027, 1, 20))
+    expired = [b for b in bills if b.deposit_expired]
+    assert len(expired) == 1
+    assert expired[0].period.start == date(2026, 12, 16)
+    assert expired[0].deposit_expired == pytest.approx(100)
+    assert expired[0].refund == pytest.approx(20)
+    assert bills[-1].carry_balance == 0
+
+
+def test_net_metering_offsets_energy_and_distribution():
+    periods = [BillingPeriod(date(2026, 6, 16), date(2026, 7, 16)), BillingPeriod(date(2026, 7, 16), date(2026, 8, 16))]
+    hours = [
+        Hour(local(2026, 6, 20, 12).astimezone(timezone.utc), imp=10, exp=100),
+        Hour(local(2026, 7, 20, 12).astimezone(timezone.utc), imp=100),
+    ]
+    sim = Simulator(flat_tariff(fixed=10), Scheme(kind=SCHEME_NET_METERING, metering_ratio=0.8), TZ)
+    june, july = sim.run(periods, hours, local(2026, 9, 1))[0]
+    assert june.bank_added_kwh == pytest.approx(80)
+    assert june.offset_kwh == pytest.approx(10)
+    assert june.to_pay == pytest.approx(10 * 1.23)  # only fixed charges
+    assert june.carry_balance == pytest.approx(70)
+    assert july.offset_kwh == pytest.approx(70)
+    assert july.to_pay == pytest.approx(30 * 0.8 * 1.23 + 10 * 1.23)
+
+
+def test_current_period_forecast_scales_usage():
+    period = BillingPeriod(date(2026, 11, 16), date(2026, 12, 16))
+    now = local(2026, 12, 1)  # 15 of 30 days elapsed
+    hours = hours_between(local(2026, 11, 16), now, imp=1.0)
+    sim = Simulator(flat_tariff(fixed=30), Scheme(kind=SCHEME_NONE), TZ)
+    bills, forecast = sim.run([period], hours, now)
+    so_far = bills[0]
+    assert not so_far.complete
+    assert so_far.fixed == pytest.approx(15 * 1.23)
+    assert forecast.imp_kwh == pytest.approx(30 * 24)
+    assert forecast.fixed == pytest.approx(30 * 1.23)
+
+
+def test_initial_balance_used_first():
+    period = BillingPeriod(date(2026, 11, 16), date(2026, 12, 16))
+    hours = [Hour(local(2026, 11, 20, 12).astimezone(timezone.utc), imp=10)]
+    sim = Simulator(flat_tariff(fixed=0), Scheme(kind=SCHEME_NET_BILLING), TZ, rce=lambda s, e: 0.4)
+    carry = Carry([Entry("2026-11-16", "2027-11-16", 100.0, 100.0)])
+    bill = sim.run([period], hours, local(2026, 12, 20), carry)[0][0]
+    assert bill.deposit_used == pytest.approx(10 * 0.5 * 1.23)
+    assert bill.carry_balance == pytest.approx(100 - 6.15)
+
+
+def test_build_from_config():
+    conf = {
+        "preset": "tauron_g13",
+        "energy_przedpoludniowa": 0.6,
+        "energy_popoludniowa": 0.7,
+        "energy_pozostala": 0.4,
+        **preset_defaults("tauron_g13", 3, 1, ">2800"),
+        "trade_fee": 0,
+        "scheme": "net_billing",
+        "sale_mode": "rce",
+    }
+    tariff = build_tariff(conf)
+    assert tariff.energy_price["popoludniowa"] == 0.7
+    assert tariff.dist_common == pytest.approx(0.0332 + 0.0073 + 0.003)
+    assert tariff.fixed_monthly == pytest.approx(10.86 + 4.56 + 24.05)
+    scheme = build_scheme(conf)
+    assert scheme.refund_pct == 0.3 and scheme.deposit_multiplier == 1.23
+
+
+# --- PSE ---------------------------------------------------------------------
+
+
+def test_parse_rce_15min_and_mean():
+    day = "2026-11-30"
+    records = [
+        {"business_date": day, "dtime": f"{day} {h:02d}:{m:02d}:00" if (h, m) != (24, 0) else f"{day} 24:00:00", "rce_pln": 400.0 + i}
+        for i, (h, m) in enumerate(((q * 15 + 15) // 60, (q * 15 + 15) % 60) for q in range(96))
+    ]
+    table = RceTable(parse_rce(records, TZ))
+    assert len(table.days[day]) == 96
+    hour = local(2026, 11, 30, 0).astimezone(timezone.utc)
+    assert table.mean(hour, hour + timedelta(hours=1)) == pytest.approx((400 + 401 + 402 + 403) / 4 / 1000)
+    assert table.mean(hour - timedelta(hours=1), hour) is None
+    assert table.month_mean("2026-11", TZ) == pytest.approx((400 + 495) / 2 / 1000)
+
+
+def test_parse_rce_dst_day():
+    day = "2026-10-25"  # 25 hours
+    records = [{"business_date": day, "dtime": f"{day} x{i:03d}", "rce_pln": 100.0} for i in range(100)]
+    periods = parse_rce(records, TZ)[day]
+    assert periods[-1][1] - periods[0][0] == 25 * 3600
