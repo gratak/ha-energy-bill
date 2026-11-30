@@ -42,6 +42,7 @@ Usługi:
 
 - `energy_bill.get_bills` zwraca wszystkie policzone okresy, prognozę i dane porównawcze, np. do kart lub automatyzacji.
 - `energy_bill.refresh` przelicza wszystko od razu.
+- `energy_bill.add_reading` / `energy_bill.remove_reading` dodają lub usuwają datę odczytu licznika, czyli granicę okresu.
 
 ## Karta
 
@@ -63,6 +64,7 @@ Co pokazuje:
 - **Rozbicie rachunku**: energia, dystrybucja, opłaty stałe, kwota pokryta z depozytu i suma do zapłaty.
 - **Pobór w przedziałach cenowych.**
 - **Historię rachunków**: słupki okresów, prognoza bieżącego okresu jako kreskowany słupek, kropka przy okresach z zyskiem. Po najechaniu widać szczegóły, a kliknięcie otwiera dany okres. Strzałkami przechodzisz między okresami.
+- Przycisk **Odczyt** otwiera okno do wpisania daty odczytu licznika (patrz niżej).
 - Wygląd glassmorphism dopasowany do jasnego i ciemnego motywu HA. Animacje wyłączają się przy `prefers-reduced-motion`.
 
 ## Konfiguracja
@@ -89,6 +91,24 @@ Co pokazuje:
    | Pozostałe | cały rok | wszystkie | (puste) |
 
    Jeśli w weekendy obowiązuje inna cena, dodaj przedział z dniami „wolne”.
+
+### Daty odczytów licznika
+
+Regularny zakres (dzień rozliczeniowy i długość okresu) ustawiasz raz. Gdy operator odczyta licznik w inny dzień, np. 14. zamiast 16., dopisz datę odczytu. Zrobisz to przyciskiem **Odczyt** na karcie albo usługą:
+
+```yaml
+action: energy_bill.add_reading
+data:
+  date: "2026-11-14"
+  # config_entry_id: ...   # tylko gdy masz kilka konfiguracji
+```
+
+- Data odczytu to **pierwszy dzień nowego okresu**. Regularna granica w pobliżu (do 15 dni) jest pomijana, więc odczyt 14.11 daje okresy 16.10–13.11 i 14.11–15.12, a dalej znowu co 16.
+- Możesz wpisać też planowany odczyt z przyszłości: bieżący okres i prognoza skończą się wtedy w tym dniu.
+- Pomyłkę usuniesz w tym samym oknie (ikona kosza) albo usługą `energy_bill.remove_reading`.
+- Odczyty są zapisywane osobno od konfiguracji, więc ich dodanie nie przeładowuje integracji.
+
+<img src="docs/reading-dialog.png" alt="Okno dodawania daty odczytu" width="49%">
 
 Wszystko zmienisz później w opcjach integracji (menu: Liczniki / Umowa / Rozliczenie / Przedziały / Zapisz).
 

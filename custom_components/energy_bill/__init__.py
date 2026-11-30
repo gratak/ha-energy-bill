@@ -9,10 +9,8 @@ import voluptuous as vol
 
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
-
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
-from homeassistant.const import EVENT_COMPONENT_LOADED
+from homeassistant.const import EVENT_COMPONENT_LOADED, Platform
 from homeassistant.core import Event, HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
 from homeassistant.exceptions import ServiceValidationError
 import homeassistant.helpers.config_validation as cv
@@ -29,7 +27,10 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 SERVICE_GET_BILLS = "get_bills"
 SERVICE_REFRESH = "refresh"
+SERVICE_ADD_READING = "add_reading"
+SERVICE_REMOVE_READING = "remove_reading"
 ATTR_ENTRY = "config_entry_id"
+ATTR_DATE = "date"
 
 type EnergyBillConfigEntry = ConfigEntry[EnergyBillCoordinator]
 
@@ -57,6 +58,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 "title": entry.title,
                 "scheme": coordinator.conf.get(CONF_SCHEME),
                 "zones": [z[ZONE_NAME] for z in zones(coordinator.conf)],
+                "readings": [d.isoformat() for d in coordinator.readings],
                 "bills": [b.as_dict() for b in data.bills],
                 "forecast": data.forecast.as_dict() if data.forecast else None,
                 "compare": {k: {kk: round(vv, 3) for kk, vv in v.items()} for k, v in data.compare.items()},
@@ -67,9 +69,25 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         for entry in _entries(call):
             await entry.runtime_data.async_request_refresh()
 
+    def _one_entry(call: ServiceCall) -> EnergyBillCoordinator:
+        entries = _entries(call)
+        if len(entries) > 1:
+            raise ServiceValidationError("Masz kilka konfiguracji Energy Bill: podaj config_entry_id")
+        return entries[0].runtime_data
+
+    async def add_reading(call: ServiceCall) -> None:
+        await _one_entry(call).async_add_reading(call.data[ATTR_DATE])
+
+    async def remove_reading(call: ServiceCall) -> None:
+        if not await _one_entry(call).async_remove_reading(call.data[ATTR_DATE]):
+            raise ServiceValidationError(f"Nie ma odczytu z dnia {call.data[ATTR_DATE].isoformat()}")
+
     schema = vol.Schema({vol.Optional(ATTR_ENTRY): cv.string})
+    reading_schema = vol.Schema({vol.Required(ATTR_DATE): cv.date, vol.Optional(ATTR_ENTRY): cv.string})
     hass.services.async_register(DOMAIN, SERVICE_GET_BILLS, get_bills, schema, supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, SERVICE_REFRESH, refresh, schema)
+    hass.services.async_register(DOMAIN, SERVICE_ADD_READING, add_reading, reading_schema)
+    hass.services.async_register(DOMAIN, SERVICE_REMOVE_READING, remove_reading, reading_schema)
     return True
 
 
@@ -98,6 +116,7 @@ async def _register_card(hass: HomeAssistant) -> None:
 
 async def async_setup_entry(hass: HomeAssistant, entry: EnergyBillConfigEntry) -> bool:
     coordinator = EnergyBillCoordinator(hass, entry)
+    await coordinator.async_load_readings()
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -111,3 +130,10 @@ async def _reload(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 async def async_unload_entry(hass: HomeAssistant, entry: EnergyBillConfigEntry) -> bool:
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete the stored reading dates with the entry."""
+    from homeassistant.helpers.storage import Store
+
+    await Store(hass, 1, f"{DOMAIN}.readings.{entry.entry_id}").async_remove()

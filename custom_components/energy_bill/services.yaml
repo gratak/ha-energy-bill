@@ -12,3 +12,25 @@ refresh:
       selector:
         config_entry:
           integration: energy_bill
+add_reading:
+  fields:
+    date:
+      required: true
+      selector:
+        date:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: energy_bill
+remove_reading:
+  fields:
+    date:
+      required: true
+      selector:
+        date:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: energy_bill

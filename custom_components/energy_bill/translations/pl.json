@@ -322,6 +322,34 @@
           "description": "Pomiń, aby przeliczyć wszystkie."
         }
       }
+    },
+    "add_reading": {
+      "name": "Dodaj odczyt licznika",
+      "description": "Zapisuje datę odczytu licznika przez operatora. Od tego dnia zaczyna się nowy okres rozliczeniowy, a regularna granica w pobliżu (do 15 dni) jest pomijana.",
+      "fields": {
+        "date": {
+          "name": "Data odczytu",
+          "description": "Pierwszy dzień nowego okresu rozliczeniowego."
+        },
+        "config_entry_id": {
+          "name": "Konfiguracja",
+          "description": "Wymagane, gdy masz kilka konfiguracji."
+        }
+      }
+    },
+    "remove_reading": {
+      "name": "Usuń odczyt licznika",
+      "description": "Usuwa zapisaną datę odczytu; okres wraca do regularnego zakresu.",
+      "fields": {
+        "date": {
+          "name": "Data odczytu",
+          "description": "Pierwszy dzień nowego okresu rozliczeniowego."
+        },
+        "config_entry_id": {
+          "name": "Konfiguracja",
+          "description": "Wymagane, gdy masz kilka konfiguracji."
+        }
+      }
     }
   }
 }

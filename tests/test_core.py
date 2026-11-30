@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from custom_components.energy_bill.model import build_scheme, build_tariff
-from custom_components.energy_bill.periods import BillingPeriod, period_containing, periods_between
+from custom_components.energy_bill.periods import BillingPeriod, period_containing, periods_between, periods_with_readings
 from custom_components.energy_bill.pse import RceTable, parse_rce
 from custom_components.energy_bill.settlement import (
     SALE_RCEM,
@@ -64,6 +64,27 @@ def test_two_month_periods_anchor():
 def test_periods_between():
     ps = periods_between(date(2026, 9, 1), date(2026, 11, 30), 16)
     assert [p.start for p in ps] == [date(2026, 8, 16), date(2026, 9, 16), date(2026, 10, 16), date(2026, 11, 16)]
+
+
+def test_reading_replaces_nearby_regular_boundary():
+    ps = periods_with_readings(date(2026, 10, 20), date(2026, 11, 30), 16, readings=[date(2026, 11, 14)])
+    assert ps == [BillingPeriod(date(2026, 10, 16), date(2026, 11, 14)), BillingPeriod(date(2026, 11, 14), date(2026, 12, 16))]
+    assert ps[0].days == 29 and ps[1].days == 32
+
+
+def test_reading_without_readings_is_regular():
+    assert periods_with_readings(date(2026, 9, 1), date(2026, 11, 30), 16) == periods_between(date(2026, 9, 1), date(2026, 11, 30), 16)
+
+
+def test_future_reading_ends_current_period():
+    ps = periods_with_readings(date(2026, 11, 20), date(2026, 11, 30), 16, readings=[date(2026, 12, 12)])
+    assert ps[-1] == BillingPeriod(date(2026, 11, 16), date(2026, 12, 12))
+
+
+def test_several_readings_and_two_month_cycle():
+    readings = [date(2026, 9, 15), date(2026, 11, 18)]
+    ps = periods_with_readings(date(2026, 9, 20), date(2026, 12, 1), 16, months=2, anchor_month=9, readings=readings)
+    assert ps == [BillingPeriod(date(2026, 9, 15), date(2026, 11, 18)), BillingPeriod(date(2026, 11, 18), date(2027, 1, 16))]
 
 
 # --- zones -------------------------------------------------------------------

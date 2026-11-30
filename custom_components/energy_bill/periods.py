@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import calendar
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 
 @dataclass(frozen=True, order=True)
@@ -69,4 +69,39 @@ def periods_between(first: date, last: date, billing_day: int = 1, months: int =
     while period.start <= last:
         out.append(period)
         period = period_containing(period.end, billing_day, months, anchor_month)
+    return out
+
+
+READING_TOLERANCE_DAYS = 15
+
+
+def periods_with_readings(
+    first: date,
+    last: date,
+    billing_day: int = 1,
+    months: int = 1,
+    anchor_month: int = 1,
+    readings: list[date] | None = None,
+    tolerance_days: int = READING_TOLERANCE_DAYS,
+) -> list[BillingPeriod]:
+    """Regular periods, with actual meter reading dates as boundaries.
+
+    A reading date starts a new period. A regular boundary closer than
+    ``tolerance_days`` to a reading is dropped, so a reading on the 14th
+    replaces the planned 16th instead of leaving a two-day stub. Returns the
+    periods overlapping ``first``..``last``, oldest first.
+    """
+    readings = sorted(set(readings or []))
+    # Regular boundaries a little past both ends, so readings near them count.
+    pad = timedelta(days=tolerance_days + 31 * months)
+    regular = periods_between(first - pad, last + pad, billing_day, months, anchor_month)
+    bounds = {p.start for p in regular} | {regular[-1].end}
+    for reading in readings:
+        bounds = {b for b in bounds if abs((b - reading).days) >= tolerance_days}
+    bounds |= set(readings)
+    ordered = sorted(bounds)
+    out = []
+    for start, end in zip(ordered, ordered[1:]):
+        if end > first and start <= last:
+            out.append(BillingPeriod(start, end))
     return out

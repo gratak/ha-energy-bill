@@ -322,6 +322,34 @@
           "description": "Omit to refresh all."
         }
       }
+    },
+    "add_reading": {
+      "name": "Add meter reading",
+      "description": "Saves the operator's meter reading date. A new billing period starts that day; a regular boundary within 15 days is dropped.",
+      "fields": {
+        "date": {
+          "name": "Reading date",
+          "description": "First day of the new billing period."
+        },
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "Required with several config entries."
+        }
+      }
+    },
+    "remove_reading": {
+      "name": "Remove meter reading",
+      "description": "Removes a saved reading date; the period returns to the regular range.",
+      "fields": {
+        "date": {
+          "name": "Reading date",
+          "description": "First day of the new billing period."
+        },
+        "config_entry_id": {
+          "name": "Config entry",
+          "description": "Required with several config entries."
+        }
+      }
     }
   }
 }

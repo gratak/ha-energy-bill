@@ -14,6 +14,7 @@ from homeassistant.components.recorder.statistics import async_import_statistics
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
 
 from custom_components.energy_bill.const import DOMAIN
@@ -186,6 +187,20 @@ async def test_flow_and_bill(recorder_mock, enable_custom_integrations, hass: Ho
     assert _state(hass, entry, "tariff_zone").state == "Przedpołudnie"  # Monday 12:00, zone 7-13
     imp = _state(hass, entry, "grid_import")
     assert imp.attributes["state_class"] == "total" and imp.attributes["last_reset"].startswith("2026-11-16")
+
+    # A meter reading on 14.11 moves the period start; the card adds it like this.
+    await hass.services.async_call(DOMAIN, "add_reading", {"date": "2026-11-14"}, blocking=True)
+    current = entry.runtime_data.data.current
+    assert current.period.start == date(2026, 11, 14)
+    assert current.imp_kwh == pytest.approx(14 * 24 + 12)  # data starts at the 16.11 start date anyway
+    assert _state(hass, entry, "forecast_to_pay").attributes["period"] == "14.11.2026–15.12.2026"
+    resp = await hass.services.async_call(DOMAIN, "get_bills", {}, blocking=True, return_response=True)
+    assert resp[entry.entry_id]["readings"] == ["2026-11-14"]
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "remove_reading", {"date": "2026-11-15"}, blocking=True)
+    await hass.services.async_call(DOMAIN, "remove_reading", {"date": "2026-11-14"}, blocking=True)
+    assert entry.runtime_data.data.current.period.start == date(2026, 11, 16)
+    assert entry.runtime_data.readings == []
 
     resp = await hass.services.async_call(DOMAIN, "get_bills", {}, blocking=True, return_response=True)
     bills = resp[entry.entry_id]["bills"]

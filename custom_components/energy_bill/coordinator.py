@@ -32,7 +32,7 @@ from .const import (
     UPDATE_MINUTES,
 )
 from .model import build_scheme, build_tariff, period_months
-from .periods import BillingPeriod, period_containing, periods_between
+from .periods import BillingPeriod, period_containing, periods_with_readings
 from .pse import RceTable, expected_periods, fetch_rce, parse_rce
 from .settlement import (
     SALE_RCEM,
@@ -92,6 +92,31 @@ class EnergyBillCoordinator(DataUpdateCoordinator[BillData]):
         self._rce = RceTable()
         self._rce_loaded = False
         self._rce_failed_at: datetime | None = None
+        self._readings_store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{DOMAIN}.readings.{entry.entry_id}")
+        self.readings: list[date] = []
+
+    # -- meter reading dates ----------------------------------------------
+
+    async def async_load_readings(self) -> None:
+        stored = await self._readings_store.async_load() or {}
+        self.readings = sorted({date.fromisoformat(d) for d in stored.get("dates", [])})
+
+    async def _save_readings(self) -> None:
+        await self._readings_store.async_save({"dates": [d.isoformat() for d in self.readings]})
+        await self.async_refresh()
+
+    async def async_add_reading(self, day: date) -> None:
+        """A meter reading on ``day`` starts a new billing period that day."""
+        if day not in self.readings:
+            self.readings = sorted([*self.readings, day])
+            await self._save_readings()
+
+    async def async_remove_reading(self, day: date) -> bool:
+        if day not in self.readings:
+            return False
+        self.readings = [d for d in self.readings if d != day]
+        await self._save_readings()
+        return True
 
     @property
     def conf(self) -> dict[str, Any]:
@@ -107,8 +132,7 @@ class EnergyBillCoordinator(DataUpdateCoordinator[BillData]):
         anchor = (start or today).month
         current = period_containing(today, billing_day, months, anchor)
         first = start or add_months(current.start, -HISTORY_MONTHS)
-        periods = periods_between(first, today, billing_day, months, anchor)
-        return periods
+        return periods_with_readings(first, today, billing_day, months, anchor, self.readings)
 
     def start_date(self) -> date | None:
         raw = self.conf.get(CONF_START_DATE)

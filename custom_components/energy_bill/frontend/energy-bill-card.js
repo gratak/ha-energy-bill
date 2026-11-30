@@ -6,7 +6,7 @@
  * entry to read and when the data changed.
  */
 
-const CARD_VERSION = "0.2.0";
+const CARD_VERSION = "0.3.0";
 
 const I18N = {
   pl: {
@@ -53,6 +53,18 @@ const I18N = {
     next: "Następny okres",
     unpriced: (v) => `${v} bez ceny RCE`,
     refund: (v) => `zwrot ${v}`,
+    reading_btn: "Odczyt",
+    reading_title: "Odczyt licznika",
+    reading_desc: "Podaj dzień, w którym operator odczytał licznik. Od tego dnia zaczyna się nowy okres rozliczeniowy, a regularny termin w pobliżu zostanie pominięty.",
+    reading_date: "Data odczytu",
+    reading_preview: (d) => `Nowy okres od ${d}`,
+    reading_saved: "Zapisane odczyty",
+    reading_none: "Brak zapisanych odczytów: okresy liczą się według regularnego zakresu.",
+    reading_remove: (d) => `Usuń odczyt z ${d}`,
+    cancel: "Anuluj",
+    save: "Zapisz",
+    close: "Zamknij",
+    reading_exists: "Ten odczyt jest już zapisany.",
   },
   en: {
     title: "Electricity bill",
@@ -98,6 +110,18 @@ const I18N = {
     next: "Next period",
     unpriced: (v) => `${v} without RCE price`,
     refund: (v) => `refund ${v}`,
+    reading_btn: "Reading",
+    reading_title: "Meter reading",
+    reading_desc: "Enter the day the operator read the meter. A new billing period starts that day and a regular boundary nearby is skipped.",
+    reading_date: "Reading date",
+    reading_preview: (d) => `New period from ${d}`,
+    reading_saved: "Saved readings",
+    reading_none: "No saved readings: periods follow the regular range.",
+    reading_remove: (d) => `Remove reading of ${d}`,
+    cancel: "Cancel",
+    save: "Save",
+    close: "Close",
+    reading_exists: "This reading is already saved.",
   },
 };
 
@@ -276,6 +300,53 @@ const STYLE = `
   .tip .tr { display: flex; justify-content: space-between; gap: 12px; }
   .tip .tr span:last-child { font-variant-numeric: tabular-nums; font-weight: 600; }
 
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px 0 9px; border-radius: 999px; cursor: pointer;
+    background: var(--eb-glass-strong); border: 1px solid var(--eb-glass-border); color: var(--eb-text); font: inherit; font-size: 12px; font-weight: 600;
+  }
+  .pill svg { width: 16px; height: 16px; }
+  @container (max-width: 380px) { .pill span { display: none; } .pill { padding: 0 7px; } }
+
+  dialog {
+    width: min(380px, calc(100vw - 32px)); padding: 0; border: 1px solid var(--eb-glass-border); border-radius: 22px;
+    color: var(--eb-text); background: var(--eb-dialog-bg, rgba(248, 250, 255, 0.82));
+    backdrop-filter: blur(24px) saturate(160%); -webkit-backdrop-filter: blur(24px) saturate(160%);
+    box-shadow: 0 24px 60px rgba(15, 25, 50, 0.28); overflow: hidden;
+  }
+  ha-card.dark dialog { --eb-dialog-bg: rgba(26, 28, 40, 0.86); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55); }
+  dialog::backdrop { background: rgba(10, 14, 28, 0.35); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+  dialog[open] { animation: pop .16s ease-out; }
+  @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+  @media (prefers-reduced-motion: reduce) { dialog[open] { animation: none; } }
+  .dlg { position: relative; padding: 20px 20px 18px; display: grid; gap: 14px; isolation: isolate; }
+  .dlg .orbs .orb { filter: blur(40px); }
+  .dlg-head { display: flex; align-items: center; gap: 10px; }
+  .dlg-head h2 { margin: 0; font-size: 17px; font-weight: 650; flex: 1; }
+  .dlg p { margin: 0; font-size: 13px; line-height: 1.45; color: var(--eb-text-2); }
+  .field { display: grid; gap: 6px; }
+  .field label { font-size: 12px; font-weight: 600; color: var(--eb-text-2); }
+  .field input {
+    font: inherit; font-size: 15px; padding: 10px 12px; border-radius: 12px; color: var(--eb-text);
+    background: var(--eb-glass-strong); border: 1px solid var(--eb-glass-border); color-scheme: light;
+  }
+  ha-card.dark .field input { color-scheme: dark; }
+  .field input:focus { outline: 2px solid #257de0; outline-offset: 1px; }
+  .preview { font-size: 12.5px; font-weight: 600; color: var(--eb-text); min-height: 1em; }
+  .err { font-size: 12.5px; color: var(--eb-bad); }
+  .err:empty { display: none; }
+  .saved { display: grid; gap: 6px; }
+  .saved h4 { margin: 0; font-size: 12px; font-weight: 600; color: var(--eb-text-2); }
+  .saved ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 168px; overflow: auto; }
+  .saved li {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 8px 7px 12px; border-radius: 12px;
+    background: var(--eb-glass); border: 1px solid var(--eb-glass-border); font-size: 13.5px; font-variant-numeric: tabular-nums;
+  }
+  .saved .none { font-size: 12.5px; color: var(--eb-text-2); }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+  .btn { font: inherit; font-size: 13px; font-weight: 600; padding: 9px 16px; border-radius: 12px; cursor: pointer; border: 1px solid var(--eb-glass-border); background: var(--eb-glass-strong); color: var(--eb-text); }
+  .btn.primary { border-color: transparent; color: #fff; background: linear-gradient(135deg, #257de0, #6a4ce2); box-shadow: 0 6px 16px rgba(37, 125, 224, 0.35); }
+  .btn:disabled { opacity: .55; cursor: default; }
+
   .foot { font-size: 11.5px; color: var(--eb-text-2); text-align: center; }
   .msg { padding: 28px 18px; text-align: center; color: var(--eb-text-2); font-size: 13px; }
   .skeleton { height: 54px; width: 60%; margin: 8px auto; border-radius: 12px; background: var(--eb-track); animation: pulse 1.4s ease-in-out infinite; }
@@ -289,6 +360,9 @@ const STYLE = `
 `;
 
 const ICONS = {
+  calendar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17M12 13v4M10 15h4"/></svg>',
+  close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 12.5h9l1-12.5"/></svg>',
   bolt: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 4.5 13.2c-.4.5 0 1.3.6 1.3H11l-1 7.5 8.5-11.2c.4-.5 0-1.3-.6-1.3H12l1-7.5Z"/></svg>',
   left: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>',
   right: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>',
@@ -307,7 +381,7 @@ class EnergyBillCard extends HTMLElement {
     this._selected = null; // period key; null = current
     this._view = "forecast";
     this._lastStamp = null;
-    this._fetching = false;
+    this._fetching = null;
   }
 
   static getConfigElement() {
@@ -376,9 +450,15 @@ class EnergyBillCard extends HTMLElement {
   async _fetch() {
     const hass = this._hass;
     const entity = this._entityId();
-    if (!hass || !entity || !hass.states[entity] || this._fetching) return;
+    if (!hass || !entity || !hass.states[entity]) return;
+    if (this._fetching) {
+      // Fetch again once the running request is done, so no change is missed.
+      this._refetch = true;
+      return this._fetching;
+    }
     const entryId = hass.states[entity].attributes.entry_id;
-    this._fetching = true;
+    let done;
+    this._fetching = new Promise((resolve) => (done = resolve));
     try {
       const res = await hass.callWS({
         type: "call_service",
@@ -393,9 +473,16 @@ class EnergyBillCard extends HTMLElement {
     } catch (err) {
       this._error = err && err.message ? err.message : String(err);
     } finally {
-      this._fetching = false;
+      this._fetching = null;
+      done();
     }
     this._render();
+    // An open dialog is not re-rendered; refresh its list of readings instead.
+    if (this._dialogOpen) this._fillDialog();
+    if (this._refetch) {
+      this._refetch = false;
+      await this._fetch();
+    }
   }
 
   /* -- formatting ------------------------------------------------------ */
@@ -459,6 +546,11 @@ class EnergyBillCard extends HTMLElement {
 
   _render() {
     if (!this._config) return;
+    if (this._dialogOpen) {
+      // Re-rendering would destroy the open dialog; render once it closes.
+      this._pendingRender = true;
+      return;
+    }
     const t = this._t;
     const root = this.shadowRoot;
     const dark = this._dark;
@@ -474,6 +566,7 @@ class EnergyBillCard extends HTMLElement {
         <div class="orbs" aria-hidden="true"><div class="orb o1"></div><div class="orb o2"></div><div class="orb o3"></div><div class="orb o4"></div></div>
         <div class="cq">${body}</div>
         <div class="tip" role="tooltip"></div>
+        <dialog aria-labelledby="eb-dlg-title"></dialog>
       </ha-card>`;
     this._wire();
   }
@@ -489,6 +582,7 @@ class EnergyBillCard extends HTMLElement {
         <div class="logo" aria-hidden="true">${ICONS.bolt}</div>
         <div class="titles"><div class="title">${esc(title)}</div></div>
         <div class="chip">${esc(t.schemes[scheme] || scheme)}</div>
+        <button class="pill" data-reading aria-haspopup="dialog" title="${esc(t.reading_title)}">${ICONS.calendar}<span>${esc(t.reading_btn)}</span></button>
       </div>`;
     if (!shown) return `<div class="wrap">${head}<div class="msg">${esc(t.loading)}</div></div>`;
     return `<div class="wrap">
@@ -768,6 +862,10 @@ class EnergyBillCard extends HTMLElement {
 
   _wire() {
     const root = this.shadowRoot;
+    root.querySelectorAll("[data-reading]").forEach((el) => el.addEventListener("click", () => this._openReading()));
+    const dlg = root.querySelector("dialog");
+    // A click on the backdrop (the dialog element itself) closes it.
+    dlg?.addEventListener("click", (ev) => ev.target === dlg && dlg.close());
     root.querySelectorAll("[data-view]").forEach((el) =>
       el.addEventListener("click", () => {
         this._view = el.dataset.view;
@@ -817,6 +915,123 @@ class EnergyBillCard extends HTMLElement {
       });
       el.addEventListener("blur", hide);
     });
+  }
+
+  /* -- meter reading dialog -------------------------------------------- */
+
+  _today() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  _fmtDate(iso) {
+    const [y, m, d] = iso.split("-");
+    return `${d}.${m}.${y}`;
+  }
+
+  _openReading() {
+    const dlg = this.shadowRoot.querySelector("dialog");
+    if (!dlg) return;
+    this._dialogValue = this._dialogValue || this._today();
+    this._dialogError = "";
+    this._fillDialog();
+    this._dialogOpen = true;
+    dlg.showModal();
+    dlg.querySelector("input")?.focus();
+    dlg.addEventListener("close", () => this._closed(), { once: true });
+  }
+
+  _closed() {
+    this._dialogOpen = false;
+    this._dialogValue = null;
+    if (this._pendingRender) {
+      this._pendingRender = false;
+      this._render();
+    }
+  }
+
+  _fillDialog() {
+    const t = this._t;
+    const dlg = this.shadowRoot.querySelector("dialog");
+    const readings = ((this._data && this._data.readings) || []).slice().sort().reverse();
+    const value = this._dialogValue || this._today();
+    const list = readings.length
+      ? `<ul>${readings
+          .map((d) => `<li><span>${esc(this._fmtDate(d))}</span><button class="icon-btn" data-remove="${esc(d)}" aria-label="${esc(t.reading_remove(this._fmtDate(d)))}">${ICONS.trash}</button></li>`)
+          .join("")}</ul>`
+      : `<div class="none">${esc(t.reading_none)}</div>`;
+    dlg.innerHTML = `
+      <form method="dialog" class="dlg">
+        <div class="orbs" aria-hidden="true"><div class="orb o1"></div><div class="orb o2"></div></div>
+        <div class="dlg-head">
+          <div class="logo" aria-hidden="true">${ICONS.calendar}</div>
+          <h2 id="eb-dlg-title">${esc(t.reading_title)}</h2>
+          <button type="button" class="icon-btn" data-close aria-label="${esc(t.close)}">${ICONS.close}</button>
+        </div>
+        <p>${esc(t.reading_desc)}</p>
+        <div class="field">
+          <label for="eb-reading-date">${esc(t.reading_date)}</label>
+          <input id="eb-reading-date" type="date" required value="${esc(value)}">
+          <div class="preview">${value ? esc(t.reading_preview(this._fmtDate(value))) : ""}</div>
+        </div>
+        <div class="err" role="alert">${esc(this._dialogError || "")}</div>
+        <div class="saved"><h4>${esc(t.reading_saved)}</h4>${list}</div>
+        <div class="actions">
+          <button type="button" class="btn" data-close>${esc(t.cancel)}</button>
+          <button type="submit" class="btn primary" value="save">${esc(t.save)}</button>
+        </div>
+      </form>`;
+    const input = dlg.querySelector("input");
+    input.addEventListener("input", () => {
+      this._dialogValue = input.value;
+      dlg.querySelector(".preview").textContent = input.value ? t.reading_preview(this._fmtDate(input.value)) : "";
+    });
+    dlg.querySelectorAll("[data-close]").forEach((el) => el.addEventListener("click", () => dlg.close()));
+    dlg.querySelector("form").addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      this._saveReading(input.value);
+    });
+    dlg.querySelectorAll("[data-remove]").forEach((el) => el.addEventListener("click", () => this._removeReading(el.dataset.remove)));
+  }
+
+  async _callReading(service, date) {
+    const entity = this._entityId();
+    const entryId = entity && this._hass.states[entity]?.attributes.entry_id;
+    await this._hass.callService("energy_bill", service, entryId ? { date, config_entry_id: entryId } : { date });
+    await this._fetch();
+  }
+
+  async _saveReading(date) {
+    const t = this._t;
+    if (!date) return;
+    if (((this._data && this._data.readings) || []).includes(date)) {
+      this._dialogError = t.reading_exists;
+      this._fillDialog();
+      return;
+    }
+    const dlg = this.shadowRoot.querySelector("dialog");
+    dlg.querySelectorAll("button").forEach((b) => (b.disabled = true));
+    try {
+      await this._callReading("add_reading", date);
+      this._selected = null;
+      dlg.close();
+    } catch (err) {
+      this._dialogError = err && err.message ? err.message : String(err);
+      this._fillDialog();
+    }
+  }
+
+  async _removeReading(date) {
+    const dlg = this.shadowRoot.querySelector("dialog");
+    dlg.querySelectorAll("button").forEach((b) => (b.disabled = true));
+    try {
+      await this._callReading("remove_reading", date);
+      this._dialogError = "";
+    } catch (err) {
+      this._dialogError = err && err.message ? err.message : String(err);
+    }
+    this._selected = null;
+    this._fillDialog();
   }
 
   _select(period) {
