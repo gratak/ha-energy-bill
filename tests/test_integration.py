@@ -356,3 +356,60 @@ def test_hourly_kwh_sums_half_hours():
 
     out = hourly_kwh({"2026-12-01T10:00:00+01:00": 600, "2026-12-01T10:30:00+01:00": 400, "2026-12-01T11:00:00+01:00": 250})
     assert out == {datetime(2026, 12, 1, 9, tzinfo=timezone.utc): 1.0, datetime(2026, 12, 1, 10, tzinfo=timezone.utc): 0.25}
+
+
+async def test_detection_prefers_grid_meter_over_plugs(enable_custom_integrations, hass: HomeAssistant) -> None:
+    """Smart plugs from the same integration also expose *_balanced meters; pick the 3-phase grid meter."""
+    from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+    from custom_components.energy_bill.detect import async_suggest
+
+    devices = dr.async_get(hass)
+    entities = er.async_get(hass)
+    supla = MockConfigEntry(domain="supla")
+    supla.add_to_hass(hass)
+    deye = MockConfigEntry(domain="deye")
+    deye.add_to_hass(hass)
+
+    def meter(entry, platform, name, sensors):
+        dev = devices.async_get_or_create(config_entry_id=entry.entry_id, identifiers={(platform, name)}, name=name)
+        for object_id, value in sensors.items():
+            entities.async_get_or_create(
+                "sensor", platform, f"{name}_{object_id}", suggested_object_id=object_id, device_id=dev.id, config_entry=entry
+            )
+            state_class = "total" if platform == "deye" else "total_increasing"
+            hass.states.async_set(
+                f"sensor.{object_id}",
+                value,
+                {"device_class": "energy", "unit_of_measurement": "kWh", "state_class": state_class},
+            )
+
+    meter(supla, "supla", "plug", {
+        "gosund_meter_total_forward_active_energy_balanced": "11.3",
+        "gosund_meter_total_reverse_active_energy_balanced": "0.0",
+        "gosund_meter_total_forward_active_energy_phase_1": "11.3",
+    })
+    meter(supla, "supla", "plug2", {
+        "gosund_meter_total_forward_active_energy_balanced_2": "unavailable",
+        "gosund_meter_total_reverse_active_energy_balanced_2": "unavailable",
+    })
+    meter(supla, "supla", "mew", {
+        "zamel_mew_01_meter_total_forward_active_energy_balanced": "21451.08",
+        "zamel_mew_01_meter_total_reverse_active_energy_balanced": "68.39",
+        "zamel_mew_01_meter_total_forward_active_energy_phase_1": "3441.3",
+        "zamel_mew_01_meter_total_forward_active_energy_phase_2": "11084.9",
+        "zamel_mew_01_meter_total_forward_active_energy_phase_3": "6925.6",
+    })
+    meter(deye, "deye", "inverter", {
+        "deye_inverter_totalenergybuy": "650.6",
+        "deye_inverter_totalenergysell": "72.7",
+        "deye_inverter_dailyenergypurchased": "5.3",
+    })
+
+    suggested = await async_suggest(hass)
+    assert suggested == {
+        "import": "sensor.zamel_mew_01_meter_total_forward_active_energy_balanced",
+        "export": "sensor.zamel_mew_01_meter_total_reverse_active_energy_balanced",
+        "compare_import": "sensor.deye_inverter_totalenergybuy",
+        "compare_export": "sensor.deye_inverter_totalenergysell",
+    }

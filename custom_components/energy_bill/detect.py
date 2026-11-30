@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 
 from homeassistant.core import HomeAssistant
@@ -11,6 +12,7 @@ from homeassistant.helpers import entity_registry as er
 _LOGGER = logging.getLogger(__name__)
 
 ENERGY_UNITS = {"Wh", "kWh", "MWh"}
+_UNIT_TO_KWH = {"Wh": 0.001, "kWh": 1.0, "MWh": 1000.0}
 _EXCLUDE = re.compile(
     r"daily|today|dzis|dzień|dzien|yesterday|wczoraj|month|miesi|last|week|7_days|year|"
     r"phase|faza_?\d|cost|koszt|station|solar|pv|battery|bateri|charge|discharge|consumption|zuzycie|production"
@@ -60,21 +62,46 @@ async def _from_energy_prefs(hass: HomeAssistant) -> tuple[str | None, str | Non
 async def async_suggest(hass: HomeAssistant) -> dict[str, str]:
     """Return suggested import/export (and comparison) entity ids."""
     registry = er.async_get(hass)
-    candidates = []
+    candidates: dict[str, float] = {}  # entity id -> current reading in kWh
+    all_energy: list[str] = []
     for state in hass.states.async_all("sensor"):
         attrs = state.attributes
         if attrs.get("device_class") != "energy" or attrs.get("unit_of_measurement") not in ENERGY_UNITS:
             continue
+        all_energy.append(state.entity_id)
         if attrs.get("state_class") not in ("total", "total_increasing"):
             continue
-        candidates.append(state.entity_id)
+        try:
+            value = float(state.state) * _UNIT_TO_KWH[attrs["unit_of_measurement"]]
+        except ValueError:
+            continue  # unavailable / unknown: a meter that is not reporting is no grid meter
+        candidates[state.entity_id] = value
 
     def device(entity_id: str) -> str:
         entry = registry.async_get(entity_id)
         return (entry.device_id if entry and entry.device_id else entity_id.rsplit("_", 1)[0])
 
+    def platform(entity_id: str) -> str | None:
+        entry = registry.async_get(entity_id)
+        return entry.platform if entry else None
+
+    # A device with per-phase energy sensors for phases 2 and 3 is a 3-phase meter,
+    # which for a house is far more likely the grid meter than a smart plug.
+    three_phase = {
+        device(e) for e in all_energy if re.search(r"phase_?[23]|faza_?[23]|_l[23]_", e.split(".", 1)[1])
+    }
+
     def ranked(patterns: tuple[tuple[str, int], ...]) -> list[str]:
-        scored = [(s, e) for e in candidates if (s := _score(e, patterns))]
+        scored = []
+        for entity_id, value in candidates.items():
+            score = _score(entity_id, patterns)
+            if not score:
+                continue
+            if device(entity_id) in three_phase:
+                score += 30
+            # The grid meter has counted a lot of energy; plugs count a few kWh.
+            score += min(20, 5 * math.log10(max(value, 0) + 1))
+            scored.append((score, entity_id))
         return [e for _s, e in sorted(scored, key=lambda x: (-x[0], x[1]))]
 
     imports, exports = ranked(_IMPORT), ranked(_EXPORT)
@@ -88,7 +115,11 @@ async def async_suggest(hass: HomeAssistant) -> dict[str, str]:
     main_exp = pref_exp or next((e for e in exports if device(e) == main_dev), exports[0] if exports else None)
     if main_exp:
         out["export"] = main_exp
-    cmp_imp = next((e for e in imports if device(e) != main_dev), None)
+    # The comparison should be an independent measurement: prefer a meter from
+    # another integration (e.g. the inverter) over another device of the same one.
+    main_platform = platform(main_imp)
+    others = [e for e in imports if device(e) != main_dev]
+    cmp_imp = next((e for e in others if platform(e) != main_platform), others[0] if others else None)
     if cmp_imp:
         out["compare_import"] = cmp_imp
         cmp_exp = next((e for e in exports if device(e) == device(cmp_imp)), None)
