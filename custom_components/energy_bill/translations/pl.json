@@ -12,6 +12,17 @@
           "compare_export_entity": "Licznik porównawczy: oddanie"
         }
       },
+      "forecast": {
+        "title": "Prognoza PV (opcjonalnie)",
+        "description": "Prognoza rachunku uwzględni pogodę, jeśli podasz licznik produkcji PV i integrację z prognozą produkcji (Forecast.Solar, Solcast, Open-Meteo Solar Forecast). Z ostatnich 14 dni integracja uczy się, jaka część produkcji trafia do sieci i o ile produkcja obniża pobór. Dostępne prognozy: {sources}.",
+        "data": {
+          "pv_energy_entity": "Licznik produkcji PV",
+          "pv_forecast_entries": "Prognoza produkcji PV"
+        },
+        "data_description": {
+          "pv_energy_entity": "Narastający licznik energii z paneli, np. produkcja dzienna falownika."
+        }
+      },
       "contract": {
         "title": "Umowa i opłaty stałe",
         "description": "Okres rozliczeniowy zaczyna się w dniu odczytu licznika (np. 16. dnia miesiąca). Od daty rozpoczęcia taryfy liczone są rachunki i depozyt, a wcześniejsze dane są pomijane. Wpisz ceny tak, jak masz je na fakturze: netto (VAT zostanie doliczony) albo brutto.",
@@ -88,7 +99,8 @@
       "name_required": "Podaj nazwę",
       "name_taken": "Taki przedział już istnieje",
       "invalid_hours": "Nieprawidłowe godziny, np. 7-13, 16:30-21",
-      "months_required": "Wybierz co najmniej jeden miesiąc"
+      "months_required": "Wybierz co najmniej jeden miesiąc",
+      "pv_entity_required": "Do prognozy PV potrzebny jest licznik produkcji PV"
     },
     "abort": {}
   },
@@ -103,6 +115,17 @@
           "export_entity": "Energia oddana do sieci",
           "compare_import_entity": "Licznik porównawczy: pobór",
           "compare_export_entity": "Licznik porównawczy: oddanie"
+        }
+      },
+      "forecast": {
+        "title": "Prognoza PV (opcjonalnie)",
+        "description": "Prognoza rachunku uwzględni pogodę, jeśli podasz licznik produkcji PV i integrację z prognozą produkcji (Forecast.Solar, Solcast, Open-Meteo Solar Forecast). Z ostatnich 14 dni integracja uczy się, jaka część produkcji trafia do sieci i o ile produkcja obniża pobór. Dostępne prognozy: {sources}.",
+        "data": {
+          "pv_energy_entity": "Licznik produkcji PV",
+          "pv_forecast_entries": "Prognoza produkcji PV"
+        },
+        "data_description": {
+          "pv_energy_entity": "Narastający licznik energii z paneli, np. produkcja dzienna falownika."
         }
       },
       "contract": {
@@ -183,6 +206,7 @@
           "contract": "Umowa i opłaty stałe",
           "settlement": "Rozliczenie energii oddanej",
           "zones": "Przedziały cenowe",
+          "forecast": "Prognoza PV",
           "save": "Zapisz"
         }
       }
@@ -192,7 +216,8 @@
       "name_required": "Podaj nazwę",
       "name_taken": "Taki przedział już istnieje",
       "invalid_hours": "Nieprawidłowe godziny, np. 7-13, 16:30-21",
-      "months_required": "Wybierz co najmniej jeden miesiąc"
+      "months_required": "Wybierz co najmniej jeden miesiąc",
+      "pv_entity_required": "Do prognozy PV potrzebny jest licznik produkcji PV"
     }
   },
   "selector": {

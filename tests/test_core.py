@@ -359,6 +359,96 @@ def test_forecast_prices_future_exports_at_realized_mean():
     assert forecast.export_value == pytest.approx(240 * 0.3)
 
 
+def _pv_day_hours(day_start, pv_total, imp_base, slope, share):
+    """One day: PV over 10-14 h; export = share × PV; import lowered by slope × PV."""
+    hours = []
+    imp_day = imp_base + slope * pv_total
+    for h in range(24):
+        t = (day_start + timedelta(hours=h)).astimezone(timezone.utc)
+        pv = pv_total / 4 if 10 <= h < 14 else 0.0
+        hours.append(Hour(t, imp=imp_day / 24, exp=share * pv, pv=pv))
+    return hours
+
+
+def _pv_history(first, days, pv_values, imp_base=24.0, slope=-0.4, share=0.5):
+    out = []
+    for i in range(days):
+        out += _pv_day_hours(first + timedelta(days=i), pv_values[i % len(pv_values)], imp_base, slope, share)
+    return out
+
+
+def test_model_learns_export_share_and_import_slope():
+    from custom_components.energy_bill.forecast import build_model
+
+    # Weekdays only would bias; use a mix of PV levels across the 14 days.
+    hours = _pv_history(local(2026, 6, 1), 14, [2, 8, 14, 20, 5, 11, 17])
+    model = build_model(hours, local(2026, 6, 15), TZ)
+    assert model.export_share == pytest.approx(0.5)
+    assert model.import_slope == pytest.approx(-0.4, abs=0.02)
+
+
+def test_pv_forecast_drives_exports_and_imports():
+    period = BillingPeriod(date(2026, 6, 16), date(2026, 7, 16))
+    now = local(2026, 6, 16)
+    hours = _pv_history(local(2026, 6, 2), 14, [10])  # every day 10 kWh PV, 20 kWh import, 5 kWh export
+    # Sunny forecast for the 16th: 30 kWh instead of the usual 10.
+    fc = {(local(2026, 6, 16, h)).astimezone(timezone.utc): 7.5 for h in range(10, 14)}
+    tariff = flat_tariff(fixed=0, vat=0)
+    base = Simulator(tariff, Scheme(kind=SCHEME_NONE), TZ).run([period], hours, now)[1]
+    sunny = Simulator(tariff, Scheme(kind=SCHEME_NONE), TZ, pv_forecast=fc).run([period], hours, now)[1]
+    assert sunny.pv_forecast_kwh == pytest.approx(30) and sunny.pv_forecast_hours == 4
+    assert sunny.exp_kwh - base.exp_kwh == pytest.approx(0.5 * (30 - 10))
+    # Slope could not be learned (PV never varied), so imports stay put.
+    assert sunny.imp_kwh == pytest.approx(base.imp_kwh)
+
+
+def test_pv_forecast_lowers_imports_with_learned_slope():
+    period = BillingPeriod(date(2026, 6, 16), date(2026, 7, 16))
+    now = local(2026, 6, 16)
+    hours = _pv_history(local(2026, 6, 2), 14, [2, 8, 14, 20, 5, 11, 17])
+    mean_pv = sum([2, 8, 14, 20, 5, 11, 17] * 2) / 14
+    fc = {(local(2026, 6, 16, h)).astimezone(timezone.utc): 30 / 4 for h in range(10, 14)}
+    tariff = flat_tariff(fixed=0, vat=0)
+    base = Simulator(tariff, Scheme(kind=SCHEME_NONE), TZ, samples=0).run([period], hours, now)[1]
+    sunny = Simulator(tariff, Scheme(kind=SCHEME_NONE), TZ, pv_forecast=fc, samples=0).run([period], hours, now)[1]
+    assert sunny.imp_kwh - base.imp_kwh == pytest.approx(-0.4 * (30 - mean_pv), rel=0.05)
+
+
+def test_range_brackets_point_forecast_and_is_stable():
+    period = BillingPeriod(date(2026, 11, 16), date(2026, 12, 16))
+    now = local(2026, 11, 30, 12)
+    # Days alternate between light and heavy use, so the range must be wide.
+    hours = []
+    t = local(2026, 11, 2)
+    while t < now:
+        heavy = t.astimezone(TZ).day % 2 == 0
+        hours.append(Hour(t.astimezone(timezone.utc), imp=2.0 if heavy else 0.5))
+        t += timedelta(hours=1)
+    sim = Simulator(flat_tariff(fixed=0), Scheme(kind=SCHEME_NONE), TZ)
+    _bills, fc = sim.run([period], hours, now)
+    assert fc.to_pay_low < fc.to_pay < fc.to_pay_high
+    assert fc.to_pay_high - fc.to_pay_low > 5
+    again = Simulator(flat_tariff(fixed=0), Scheme(kind=SCHEME_NONE), TZ).run([period], hours, now)[1]
+    assert (again.to_pay_low, again.to_pay_high) == (fc.to_pay_low, fc.to_pay_high)
+
+
+def test_range_is_tight_when_days_are_identical():
+    period = BillingPeriod(date(2026, 11, 16), date(2026, 12, 16))
+    now = local(2026, 11, 30, 12)
+    hours = hours_between(local(2026, 11, 2), now, imp=1.0)
+    fc = Simulator(flat_tariff(fixed=0), Scheme(kind=SCHEME_NONE), TZ).run([period], hours, now)[1]
+    assert fc.to_pay_high - fc.to_pay_low == pytest.approx(0, abs=0.01)
+
+
+def test_history_teaches_profile_but_is_not_billed():
+    period = BillingPeriod(date(2026, 11, 16), date(2026, 12, 16))
+    now = local(2026, 11, 16, 1)  # one hour into the period
+    history = hours_between(local(2026, 11, 2), local(2026, 11, 16), imp=1.0)
+    bills, fc = Simulator(flat_tariff(fixed=0), Scheme(kind=SCHEME_NONE), TZ).run([period], [], now, None, history)
+    assert bills[0].imp_kwh == 0
+    assert fc is not None and fc.imp_kwh == pytest.approx(30 * 24)
+
+
 def test_initial_balance_used_first():
     period = BillingPeriod(date(2026, 11, 16), date(2026, 12, 16))
     hours = [Hour(local(2026, 11, 20, 12).astimezone(timezone.utc), imp=10)]

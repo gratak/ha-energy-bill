@@ -33,6 +33,10 @@ CONF_REFUND_PCT = "refund_pct"
 CONF_METERING_RATIO = "metering_ratio"
 CONF_RCE_ENTITY = "rce_entity"
 
+# Forecast
+CONF_PV_ENTITY = "pv_energy_entity"
+CONF_PV_FORECAST = "pv_forecast_entries"
+
 DEFAULT_VAT = 0.23
 DEFAULT_DEPOSIT_MULTIPLIER = 1.23
 DEFAULT_BILLING_DAY = 1

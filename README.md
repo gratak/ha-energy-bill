@@ -120,11 +120,19 @@ Wszystko zmienisz później w opcjach integracji (menu: Liczniki / Umowa / Rozli
 4. Szacowana energia oddana jest wyceniana po RCE, jeśli PSE już ją opublikowało (dziś, jutro), a dalej po średniej cenie, jaką faktycznie uzyskałeś w tych 14 dniach.
 5. Opłaty stałe są liczone za cały okres, a całość przechodzi przez normalne rozliczenie (VAT, depozyt lub magazyn).
 
+**Zakres („prawdopodobnie 618–694 zł”).** Prognoza to średni scenariusz. Zakres powstaje z 200 symulacji reszty okresu: za każdy brakujący dzień wstawiany jest **prawdziwy, losowo wybrany dzień z ostatnich 14 dni** tego samego rodzaju (roboczy albo wolny). Każda symulacja przechodzi pełne rozliczenie, a zakres obejmuje 8 na 10 wyników (10. i 90. percentyl). Losowanie jest powtarzalne, więc liczby nie skaczą przy odświeżaniu. Gdy Twoje dni są do siebie podobne, zakres jest wąski.
+
+**Prognoza PV (opcjonalnie).** W kroku „Prognoza PV” wskaż licznik produkcji paneli (np. dzienna produkcja falownika) i integrację z prognozą produkcji: Forecast.Solar, Solcast albo Open-Meteo Solar Forecast. Odczytuję ją tym samym mechanizmem co Energy Dashboard. Z ostatnich 14 dni integracja uczy się:
+- jaka część produkcji trafia do sieci: oddanie w dniach objętych prognozą = prognoza × ten udział,
+- o ile każda dodatkowa kWh produkcji obniża pobór, porównując dni słoneczne z pochmurnymi tego samego rodzaju. Gdy dni za mało się różnią, pobór zostaje bez korekty.
+
+Poza horyzontem prognozy (zwykle 2–7 dni) liczy się zwykły profil.
+
 Gdy w ostatnich 14 dniach nie ma choćby doby danych, prognoza skaluje zmierzone zużycie proporcjonalnie do liczby godzin z danymi. Karta pokazuje pod paskiem postępu, ile kWh prognozy to szacunek i z ilu dni.
 
 ## Ograniczenia
 
-- **Prognoza nie widzi trendu sezonowego.** Przy szybkich zmianach (jesienią rośnie zużycie i spada produkcja PV) 14 dni wstecz lekko się spóźnia.
+- **Prognoza nie widzi trendu sezonowego** poza horyzontem prognozy PV. Przy szybkich zmianach (jesienią rośnie zużycie) 14 dni wstecz lekko się spóźnia. Zakres pokazuje zmienność dni, nie pomyłkę samego trendu.
 
 - **Licznik w HA ≠ licznik operatora.** Najbliżej faktury jest licznik z bilansowaniem wektorowym faz na przyłączu. Falownik potrafi mierzyć inaczej, stąd licznik porównawczy.
 - **Rozdzielczość godzinowa.** Energia oddana w danej godzinie jest wyceniana średnią z czterech kwadransów RCE. Granice przedziałów najlepiej ustawiać na pełnych godzinach, bo w takiej rozdzielczości trafiają dane z recordera.

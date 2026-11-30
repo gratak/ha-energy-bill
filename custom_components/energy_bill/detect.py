@@ -95,3 +95,20 @@ async def async_suggest(hass: HomeAssistant) -> dict[str, str]:
         if cmp_exp:
             out["compare_export"] = cmp_exp
     return out
+
+
+async def async_suggest_solar(hass: HomeAssistant) -> dict[str, object]:
+    """PV production meter and forecast entries from the Energy Dashboard, if set."""
+    try:
+        from homeassistant.components.energy.data import async_get_manager
+
+        manager = await async_get_manager(hass)
+        for source in (manager.data or {}).get("energy_sources", []):
+            if source.get("type") == "solar" and source.get("stat_energy_from"):
+                return {
+                    "pv": source["stat_energy_from"],
+                    "forecast": list(source.get("config_entry_solar_forecast") or []),
+                }
+    except Exception as err:  # noqa: BLE001 - optional convenience only
+        _LOGGER.debug("Energy Dashboard prefs not available: %s", err)
+    return {}

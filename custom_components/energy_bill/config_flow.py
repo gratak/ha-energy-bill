@@ -44,6 +44,8 @@ from .const import (
     CONF_METERING_RATIO,
     CONF_PERIOD_MONTHS,
     CONF_PRICES_GROSS,
+    CONF_PV_ENTITY,
+    CONF_PV_FORECAST,
     CONF_RCE_ENTITY,
     CONF_REFUND_PCT,
     CONF_SALE_MODE,
@@ -57,8 +59,9 @@ from .const import (
     DOMAIN,
     PERIOD_MONTH_OPTIONS,
 )
-from .detect import async_suggest
+from .detect import async_suggest, async_suggest_solar
 from .model import period_months
+from .pv import async_forecast_entries
 from .settlement import SALE_RCE, SALE_RCEM, SCHEME_NET_BILLING, SCHEME_NET_METERING, SCHEME_NONE
 from .zones import (
     DAY_KINDS,
@@ -226,6 +229,43 @@ class _Steps:
             )
         return self.async_show_form(step_id="settlement", data_schema=vol.Schema(schema))  # type: ignore[attr-defined]
 
+    # -- forecast: PV production and its forecast -----------------------
+
+    async def async_step_forecast(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        entries = await async_forecast_entries(self.hass)  # type: ignore[attr-defined]
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if user_input.get(CONF_PV_FORECAST) and not user_input.get(CONF_PV_ENTITY):
+                errors[CONF_PV_ENTITY] = "pv_entity_required"
+            else:
+                for key in (CONF_PV_ENTITY, CONF_PV_FORECAST):
+                    self._data.pop(key, None)
+                self._data.update({k: v for k, v in user_input.items() if v})
+                return await self._after("forecast")
+
+        d = dict(user_input or self._data)
+        # Suggest from the Energy Dashboard only when setting up, never in the
+        # options (a meter removed on purpose would come back).
+        if isinstance(self, ConfigFlow) and user_input is None and CONF_PV_ENTITY not in self._data:
+            suggested = await async_suggest_solar(self.hass)  # type: ignore[attr-defined]
+            d.setdefault(CONF_PV_ENTITY, suggested.get("pv"))
+            d.setdefault(CONF_PV_FORECAST, suggested.get("forecast"))
+        known = {e for e, _ in entries}
+        schema: dict[Any, Any] = {_suggested(CONF_PV_ENTITY, d): _ENERGY_SELECTOR}
+        if entries:
+            current = [e for e in (d.get(CONF_PV_FORECAST) or []) if e in known]
+            schema[vol.Optional(CONF_PV_FORECAST, default=current)] = _select(
+                [SelectOptionDict(value=e, label=title) for e, title in entries], multiple=True
+            )
+        return self.async_show_form(  # type: ignore[attr-defined]
+            step_id="forecast",
+            data_schema=vol.Schema(schema),
+            errors=errors,
+            description_placeholders={
+                "sources": ", ".join(t for _, t in entries) if entries else "brak (zainstaluj np. Forecast.Solar)"
+            },
+        )
+
     # -- price zones -----------------------------------------------------
 
     async def async_step_zones(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -332,9 +372,11 @@ class EnergyBillConfigFlow(_Steps, ConfigFlow, domain=DOMAIN):
             return await self.async_step_contract()
         if step == "contract":
             if self._data.get(CONF_SCHEME) == SCHEME_NONE:
-                return await self.async_step_zones()
+                return await self.async_step_forecast()
             return await self.async_step_settlement()
         if step == "settlement":
+            return await self.async_step_forecast()
+        if step == "forecast":
             return await self.async_step_zones()
         data = dict(self._data)
         title = data.pop(CONF_NAME, DEFAULT_NAME)
@@ -362,7 +404,7 @@ class EnergyBillOptionsFlow(_Steps, OptionsFlow):
         options = ["meters", "contract"]
         if self._data.get(CONF_SCHEME) != SCHEME_NONE:
             options.append("settlement")
-        options += ["zones", "save"]
+        options += ["zones", "forecast", "save"]
         warning, self._warning = self._warning, ""
         return self.async_show_menu(
             step_id="init",

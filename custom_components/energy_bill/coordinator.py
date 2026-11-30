@@ -24,6 +24,8 @@ from .const import (
     CONF_EXPORT_ENTITY,
     CONF_IMPORT_ENTITY,
     CONF_INITIAL_BALANCE,
+    CONF_PV_ENTITY,
+    CONF_PV_FORECAST,
     CONF_RCE_ENTITY,
     CONF_START_DATE,
     DOMAIN,
@@ -32,7 +34,9 @@ from .const import (
     UPDATE_MINUTES,
 )
 from .model import build_scheme, build_tariff, period_months
+from .forecast import LOOKBACK_DAYS
 from .periods import BillingPeriod, period_containing, periods_with_readings
+from .pv import async_pv_forecast
 from .pse import RceTable, expected_periods, fetch_rce, parse_rce
 from .settlement import (
     SALE_RCEM,
@@ -145,16 +149,23 @@ class EnergyBillCoordinator(DataUpdateCoordinator[BillData]):
 
     # -- data sources ----------------------------------------------------
 
-    async def _statistics(self, start: datetime, ids: set[str], period: str, types: set[str], units: dict | None):
+    async def _statistics(
+        self, start: datetime, ids: set[str], period: str, types: set[str], units: dict | None, end: datetime | None = None
+    ):
         return await get_instance(self.hass).async_add_executor_job(
-            statistics_during_period, self.hass, start, None, ids, period, units, types
+            statistics_during_period, self.hass, start, end, ids, period, units, types
         )
 
-    async def _hourly_energy(self, imp_id: str, exp_id: str | None, start: datetime) -> list[Hour]:
-        ids = {i for i in (imp_id, exp_id) if i}
+    async def _hourly_energy(
+        self, ids: dict[str, str | None], start: datetime, end: datetime | None = None
+    ) -> list[Hour]:
+        """Hourly energy per role ("imp", "exp", "pv") from recorder statistics."""
+        roles = {eid: role for role, eid in ids.items() if eid}
+        if not roles:
+            return []
         units = {"energy": UnitOfEnergy.KILO_WATT_HOUR}
-        hourly = await self._statistics(start, ids, "hour", {"change"}, units)
-        buckets: dict[int, list[float]] = {}
+        hourly = await self._statistics(start, set(roles), "hour", {"change"}, units, end)
+        buckets: dict[int, dict[str, float]] = {}
         last_hour = int(start.timestamp()) - 3600
 
         def add(eid: str, rows: list[dict[str, Any]], align: bool) -> int:
@@ -165,8 +176,10 @@ class EnergyBillCoordinator(DataUpdateCoordinator[BillData]):
                     continue
                 ts = int(_row_start(row))
                 hour = ts - ts % 3600 if align else ts
-                slot = buckets.setdefault(hour, [0.0, 0.0])
-                slot[0 if eid == imp_id else 1] += float(change)
+                if end is not None and hour >= end.timestamp():
+                    continue
+                slot = buckets.setdefault(hour, {})
+                slot[roles[eid]] = slot.get(roles[eid], 0.0) + float(change)
                 latest = max(latest, ts)
             return latest
 
@@ -175,13 +188,19 @@ class EnergyBillCoordinator(DataUpdateCoordinator[BillData]):
 
         # The hour in progress (and an hour not compiled yet) from 5-minute stats.
         recent_start = datetime.fromtimestamp(last_hour + 3600, tz=timezone.utc)
-        if recent_start < dt_util.utcnow():
-            recent = await self._statistics(recent_start, ids, "5minute", {"change"}, units)
+        if end is None and recent_start < dt_util.utcnow():
+            recent = await self._statistics(recent_start, set(roles), "5minute", {"change"}, units)
             for eid, rows in recent.items():
                 add(eid, rows, True)
 
+        has_pv = "pv" in ids and ids["pv"]
         return [
-            Hour(datetime.fromtimestamp(ts, tz=timezone.utc), imp=v[0], exp=v[1])
+            Hour(
+                datetime.fromtimestamp(ts, tz=timezone.utc),
+                imp=v.get("imp", 0.0),
+                exp=v.get("exp", 0.0),
+                pv=v.get("pv", 0.0) if has_pv else None,
+            )
             for ts, v in sorted(buckets.items())
         ]
 
@@ -251,8 +270,13 @@ class EnergyBillCoordinator(DataUpdateCoordinator[BillData]):
             start_day = sd
         start = datetime.combine(start_day, datetime.min.time(), tz).astimezone(timezone.utc)
 
-        # Data before the start date (new tariff / contract) is not fetched at all.
-        hours = await self._hourly_energy(conf[CONF_IMPORT_ENTITY], conf.get(CONF_EXPORT_ENTITY), start)
+        # Data before the start date (new tariff / contract) is never billed;
+        # the last LOOKBACK_DAYS are still read to learn the usage profile.
+        meters = {"imp": conf[CONF_IMPORT_ENTITY], "exp": conf.get(CONF_EXPORT_ENTITY), "pv": conf.get(CONF_PV_ENTITY)}
+        hours = await self._hourly_energy(meters, start)
+        lookback_start = (now - timedelta(days=LOOKBACK_DAYS + 1)).astimezone(timezone.utc)
+        history = await self._hourly_energy(meters, lookback_start, start) if lookback_start < start else []
+        pv_forecast = await async_pv_forecast(self.hass, list(conf.get(CONF_PV_FORECAST) or []))
 
         tariff = build_tariff(conf)
         scheme = build_scheme(conf)
@@ -277,6 +301,7 @@ class EnergyBillCoordinator(DataUpdateCoordinator[BillData]):
             rce=rce_fn,
             rcem=lambda month: self._rce.month_mean(month, tz),
             period_months=period_months(conf),
+            pv_forecast={t: v for t, v in pv_forecast.items() if t >= now} if conf.get(CONF_PV_ENTITY) else None,
         )
         initial = Carry()
         if balance := float(conf.get(CONF_INITIAL_BALANCE) or 0):
@@ -284,11 +309,14 @@ class EnergyBillCoordinator(DataUpdateCoordinator[BillData]):
             initial.entries.append(
                 Entry(first_key, add_months(periods[0].start, scheme.validity_months).isoformat(), balance, balance)
             )
-        bills, forecast = sim.run(periods, hours, now, initial)
+        # Pricing and the forecast range (a few hundred simulations) run off the event loop.
+        bills, forecast = await self.hass.async_add_executor_job(sim.run, periods, hours, now, initial, history)
 
         compare: dict[str, dict[str, float]] = {}
         if conf.get(CONF_COMPARE_IMPORT):
-            cmp_hours = await self._hourly_energy(conf[CONF_COMPARE_IMPORT], conf.get(CONF_COMPARE_EXPORT), start)
+            cmp_hours = await self._hourly_energy(
+                {"imp": conf[CONF_COMPARE_IMPORT], "exp": conf.get(CONF_COMPARE_EXPORT)}, start
+            )
             for period in periods:
                 p_start = datetime.combine(period.start, datetime.min.time(), tz)
                 p_end = datetime.combine(period.end, datetime.min.time(), tz)

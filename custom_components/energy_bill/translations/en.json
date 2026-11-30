@@ -12,6 +12,17 @@
           "compare_export_entity": "Comparison meter: export"
         }
       },
+      "forecast": {
+        "title": "PV forecast (optional)",
+        "description": "The bill forecast follows the weather if you set a PV production meter and a solar forecast integration (Forecast.Solar, Solcast, Open-Meteo Solar Forecast). The last 14 days teach how much production goes to the grid and how much it lowers imports. Available forecasts: {sources}.",
+        "data": {
+          "pv_energy_entity": "PV production meter",
+          "pv_forecast_entries": "PV production forecast"
+        },
+        "data_description": {
+          "pv_energy_entity": "Cumulative energy produced by the panels, e.g. the inverter's daily production."
+        }
+      },
       "contract": {
         "title": "Contract and fixed charges",
         "description": "The billing period starts on the meter reading day. Bills and the deposit start at the tariff start date; earlier data is ignored. Enter prices as on your invoice: net (VAT is added) or gross.",
@@ -88,7 +99,8 @@
       "name_required": "Enter a name",
       "name_taken": "A zone with this name exists",
       "invalid_hours": "Invalid hours, e.g. 7-13, 16:30-21",
-      "months_required": "Pick at least one month"
+      "months_required": "Pick at least one month",
+      "pv_entity_required": "A PV production meter is needed for the PV forecast"
     },
     "abort": {}
   },
@@ -103,6 +115,17 @@
           "export_entity": "Energy to grid",
           "compare_import_entity": "Comparison meter: import",
           "compare_export_entity": "Comparison meter: export"
+        }
+      },
+      "forecast": {
+        "title": "PV forecast (optional)",
+        "description": "The bill forecast follows the weather if you set a PV production meter and a solar forecast integration (Forecast.Solar, Solcast, Open-Meteo Solar Forecast). The last 14 days teach how much production goes to the grid and how much it lowers imports. Available forecasts: {sources}.",
+        "data": {
+          "pv_energy_entity": "PV production meter",
+          "pv_forecast_entries": "PV production forecast"
+        },
+        "data_description": {
+          "pv_energy_entity": "Cumulative energy produced by the panels, e.g. the inverter's daily production."
         }
       },
       "contract": {
@@ -183,6 +206,7 @@
           "contract": "Contract and fixed charges",
           "settlement": "Exported energy settlement",
           "zones": "Price zones",
+          "forecast": "PV forecast",
           "save": "Save"
         }
       }
@@ -192,7 +216,8 @@
       "name_required": "Enter a name",
       "name_taken": "A zone with this name exists",
       "invalid_hours": "Invalid hours, e.g. 7-13, 16:30-21",
-      "months_required": "Pick at least one month"
+      "months_required": "Pick at least one month",
+      "pv_entity_required": "A PV production meter is needed for the PV forecast"
     }
   },
   "selector": {

@@ -71,6 +71,11 @@ def _forecast_attrs(data: BillData) -> dict[str, Any]:
     attrs = _period_attrs(data)
     if data.forecast:
         attrs["forecast"] = data.forecast.as_dict()
+        if data.forecast.to_pay_low is not None:
+            attrs["range_low"] = round(data.forecast.to_pay_low, 2)
+            attrs["range_high"] = round(data.forecast.to_pay_high, 2)
+        attrs["forecast_method"] = data.forecast.forecast_method
+        attrs["pv_forecast_kwh"] = round(data.forecast.pv_forecast_kwh, 2)
     if data.current:
         attrs["so_far"] = data.current.as_dict()
     if data.rce_missing_days:

@@ -11,18 +11,21 @@ Money is PLN; ``*_net`` values exclude VAT, everything else is gross.
 from __future__ import annotations
 
 import calendar
+import random
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone, tzinfo
 from typing import Any
 
-from .forecast import build_profile
+from .forecast import build_model, percentile
 from .periods import BillingPeriod
 from .zones import Schedule
 
 SCHEME_NET_BILLING = "net_billing"
 SCHEME_NET_METERING = "net_metering"
 SCHEME_NONE = "none"
+
+RANGE_SAMPLES = 200
 
 SALE_RCE = "rce"
 SALE_RCEM = "rcem"
@@ -39,6 +42,7 @@ class Hour:
     imp: float = 0.0  # kWh taken from the grid
     exp: float = 0.0  # kWh sent to the grid
     estimated: bool = False  # filled in by the forecast, not measured
+    pv: float | None = None  # kWh produced by PV, when a production meter is set
 
 
 @dataclass(frozen=True)
@@ -129,6 +133,10 @@ class PeriodBill:
     estimated_hours: int = 0
     forecast_method: str | None = None
     profile_days: int = 0
+    to_pay_low: float | None = None  # 80 % range of the forecast
+    to_pay_high: float | None = None
+    pv_forecast_kwh: float = 0.0  # PV forecast used for the rest of the period
+    pv_forecast_hours: int = 0
 
     @property
     def gross_before_settlement(self) -> float:
@@ -174,6 +182,10 @@ class PeriodBill:
             "estimated_hours": self.estimated_hours,
             "forecast_method": self.forecast_method,
             "profile_days": self.profile_days,
+            "to_pay_low": None if self.to_pay_low is None else r(self.to_pay_low),
+            "to_pay_high": None if self.to_pay_high is None else r(self.to_pay_high),
+            "pv_forecast_kwh": k(self.pv_forecast_kwh),
+            "pv_forecast_hours": self.pv_forecast_hours,
         }
 
 
@@ -230,6 +242,8 @@ class Simulator:
         rce: RceFn | None = None,
         rcem: RcemFn | None = None,
         period_months: int = 1,
+        pv_forecast: dict[datetime, float] | None = None,
+        samples: int = RANGE_SAMPLES,
     ) -> None:
         self.tariff = tariff
         self.scheme = scheme
@@ -237,6 +251,9 @@ class Simulator:
         self.rce = rce or (lambda _s, _e: None)
         self.rcem = rcem or (lambda _m: None)
         self.period_months = period_months
+        # kWh per hour, keyed by the UTC start of the hour
+        self.pv_forecast = pv_forecast or {}
+        self.samples = samples
 
     # -- pricing helpers -------------------------------------------------
 
@@ -379,40 +396,98 @@ class Simulator:
         """Bill for the whole current period: measured hours plus estimates.
 
         Every hour of the period without data (the rest of the period and any
-        gap) gets the profile value for its hour of the day and kind of day.
-        Without enough history for a profile, measured usage is scaled by the
-        share of hours that have data.
+        gap) is estimated by the usage model (see ``forecast.py``); the range
+        comes from filling the same hours with real days drawn at random.
+        Without enough history for a model, measured usage is scaled by the
+        share of hours that have data, and there is no range.
         """
-        profile = build_profile(all_hours, now, self.tz, price=lambda s: self._sell_price(s, s.astimezone(self.tz)))
+        model = build_model(all_hours, now, self.tz, price=lambda s: self._sell_price(s, s.astimezone(self.tz)))
         measured = {h.start for h in period_hours}
-        if profile is not None:
-            estimates = []
-            for t in _hour_starts(start, end):
-                if t in measured:
-                    continue
-                imp, exp = profile.at(t.astimezone(self.tz))
-                estimates.append(Hour(t, imp=imp, exp=exp, estimated=True))
-            usage = self._usage(period_hours + estimates, fallback_price=profile.export_price)
-            method = "profile"
-        else:
+        all_slots = _hour_starts(start, end)
+        measured_usage = self._usage(period_hours)
+
+        if model is None:
             covered = len(measured)
             if covered < 24:
                 return None
-            all_hours_n = len(_hour_starts(start, end))
-            factor = all_hours_n / covered
-            measured_usage = self._usage(period_hours)
+            factor = len(all_slots) / covered
             usage = measured_usage.scaled(factor)
             usage.est_imp = measured_usage.imp_kwh * (factor - 1)
             usage.est_exp = measured_usage.exp_kwh * (factor - 1)
-            usage.est_hours = all_hours_n - covered
-            method = "linear"
+            usage.est_hours = len(all_slots) - covered
+            bill, _ = self.settle(period, [], carry, complete=False, usage=usage)
+            bill.forecast_method = "linear"
+            self._mark(bill, usage)
+            return bill
+
+        slots = [t for t in all_slots if t not in measured]
+        ctx = self._slot_context(slots)
+        pv_fc = {t: v for t, v in self.pv_forecast.items() if t in ctx} if model.has_pv else {}
+
+        values = model.fill(slots, self.tz, pv_fc)
+        usage = self._with_estimates(measured_usage, ctx, slots, values, model.export_price)
         bill, _ = self.settle(period, [], carry, complete=False, usage=usage)
-        bill.forecast_method = method
-        bill.profile_days = profile.days if profile else 0
+        bill.forecast_method = "profile"
+        bill.profile_days = model.profile_days
+        bill.pv_forecast_kwh = sum(pv_fc.values())
+        bill.pv_forecast_hours = len(pv_fc)
+        self._mark(bill, usage)
+
+        if slots and self.samples and model.can_sample():
+            rng = random.Random(f"{period.key}/{len(measured)}")
+            totals = []
+            for _ in range(self.samples):
+                drawn = model.fill(slots, self.tz, pv_fc, rng)
+                sample = self._with_estimates(measured_usage, ctx, slots, drawn, model.export_price)
+                totals.append(self.settle(period, [], carry, complete=False, usage=sample)[0].to_pay)
+            bill.to_pay_low = min(percentile(totals, 0.1), bill.to_pay)
+            bill.to_pay_high = max(percentile(totals, 0.9), bill.to_pay)
+        return bill
+
+    @staticmethod
+    def _mark(bill: PeriodBill, usage: _Usage) -> None:
         bill.estimated_imp_kwh = usage.est_imp
         bill.estimated_exp_kwh = usage.est_exp
         bill.estimated_hours = usage.est_hours
-        return bill
+
+    def _slot_context(self, slots: list[datetime]) -> dict[datetime, tuple[str, str, float | None]]:
+        """(price key, zone, sell price or None) for each hour, computed once."""
+        out = {}
+        for t in slots:
+            local = t.astimezone(self.tz)
+            rule = self.tariff.schedule.rule_at(local)
+            price = self._sell_price(t, local) if self.scheme.kind == SCHEME_NET_BILLING else None
+            out[t] = (rule.key, rule.zone, price)
+        return out
+
+    def _with_estimates(
+        self,
+        measured: _Usage,
+        ctx: dict[datetime, tuple[str, str, float | None]],
+        slots: list[datetime],
+        values: list[tuple[float, float]],
+        fallback_price: float | None,
+    ) -> _Usage:
+        """Measured usage plus estimated hours (a new object)."""
+        usage = measured.scaled(1.0)
+        for t, (imp, exp) in zip(slots, values):
+            key, zone, price = ctx[t]
+            usage.est_hours += 1
+            if imp > 0:
+                usage.est_imp += imp
+                usage.imp_by_key[key] = usage.imp_by_key.get(key, 0.0) + imp
+                usage.imp_by_zone[zone] = usage.imp_by_zone.get(zone, 0.0) + imp
+                usage.zone_of_key[key] = zone
+            if exp > 0:
+                usage.est_exp += exp
+                usage.exp_kwh += exp
+                if self.scheme.kind == SCHEME_NET_BILLING:
+                    p = price if price is not None else fallback_price
+                    if p is None:
+                        usage.exp_unpriced_kwh += exp
+                    else:
+                        usage.export_value_raw += exp * p
+        return usage
 
     def run(
         self,
@@ -420,12 +495,15 @@ class Simulator:
         hours: list[Hour],
         now: datetime,
         initial: Carry | None = None,
+        history: list[Hour] | None = None,
     ) -> tuple[list[PeriodBill], PeriodBill | None]:
         """Bill every period in order. Returns (bills, forecast for the current period).
 
         The last period is treated as current if ``now`` falls inside it: its
         bill covers data so far (fixed charges prorated) and the forecast
-        covers the whole period (see ``_forecast``).
+        covers the whole period (see ``_forecast``). ``history`` is older data
+        (e.g. before the tariff start date) used only to learn the forecast
+        profile, never billed.
         """
         carry = initial.copy() if initial else Carry()
         by_period: dict[str, list[Hour]] = {p.key: [] for p in periods}
@@ -457,7 +535,7 @@ class Simulator:
             usage = self._usage(period_hours)
             bill, _ = self.settle(period, period_hours, carry, complete=False, fixed_fraction=fraction, usage=usage)
             bills.append(bill)
-            forecast = self._forecast(period, start, end, period_hours, hours, now, carry)
+            forecast = self._forecast(period, start, end, period_hours, (history or []) + hours, now, carry)
         return bills, forecast
 
 

@@ -134,6 +134,10 @@ async def test_flow_and_bill(recorder_mock, enable_custom_integrations, hass: Ho
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"sale_mode": "rce", "deposit_multiplier": 1.23, "clamp_negative": True, "refund_pct": 0.3}
     )
+    assert result["step_id"] == "forecast"
+    # No solar forecast integration installed: only the production meter field.
+    assert [str(k) for k in result["data_schema"].schema] == ["pv_energy_entity"]
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.MENU and result["step_id"] == "zones"
     assert result["menu_options"] == ["zone_add", "zones_done"]
 
@@ -241,7 +245,7 @@ async def test_options_flow_edit_zones(recorder_mock, enable_custom_integrations
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["meters", "contract", "settlement", "zones", "save"]
+    assert result["menu_options"] == ["meters", "contract", "settlement", "zones", "forecast", "save"]
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "zones"})
     assert result["menu_options"] == ["zone_add", "zone_edit", "zone_delete", "zones_done"]
 
@@ -275,3 +279,76 @@ async def test_options_flow_edit_zones(recorder_mock, enable_custom_integrations
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "save"})
     assert result["type"] is FlowResultType.MENU and "co najmniej jeden" in result["description_placeholders"]["warning"]
     assert len(entry.data["zones"]) == 2
+
+
+PV = "sensor.deye_solar_generation_today"
+
+
+async def test_pv_forecast_from_solar_integration(recorder_mock, enable_custom_integrations, hass: HomeAssistant, freezer, aioclient_mock) -> None:
+    """A solar forecast integration feeds the bill forecast via the energy platform hook."""
+    from unittest.mock import patch
+
+    freezer.move_to(NOW)
+    aioclient_mock.get(PSE_RCE_URL, json={"value": _pse_records(date(2026, 11, 1), date(2026, 11, 30))})
+    await _setup_data(hass)
+    hass.states.async_set(PV, "3", {"device_class": "energy", "unit_of_measurement": "kWh", "state_class": "total_increasing"})
+    start = datetime(2026, 11, 15, 22, tzinfo=timezone.utc)
+    midday = lambda t: 2.0 if 9 <= t.astimezone(dt_util.get_default_time_zone()).hour < 14 else 0.0  # noqa: E731
+    _import_stats(hass, PV, start, 1 + 14 * 24 + 12, lambda t: midday(t) * 2)  # export is half of production
+    await async_wait_recording_done(hass)
+
+    solar = MockConfigEntry(domain="forecast_solar", title="Dach", entry_id="solar1")
+    solar.add_to_hass(hass)
+    tz = dt_util.get_default_time_zone()
+    tomorrow = {
+        datetime(2026, 12, 1, h, tzinfo=tz).isoformat(): 5000.0 for h in range(9, 14)  # 25 kWh vs the usual 20
+    }
+
+    async def fake_forecast(hass, entry_id):
+        return {"wh_hours": tomorrow} if entry_id == "solar1" else None
+
+    with (
+        patch("custom_components.energy_bill.pv.async_solar_forecast_platforms", return_value={"forecast_solar": fake_forecast}),
+        patch.object(hass.config_entries, "async_loaded_entries", side_effect=lambda d: [solar] if d == "forecast_solar" else []),
+    ):
+        flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+        flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"name": "Dom", "import_entity": IMPORT, "export_entity": EXPORT})
+        flow = await hass.config_entries.flow.async_configure(
+            flow["flow_id"],
+            {"scheme": "net_billing", "billing_day": 16, "period_months": "1", "start_date": "2026-11-16",
+             "prices_gross": True, "vat": 0.23, "fixed_monthly": 0},
+        )
+        flow = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {"sale_mode": "rce", "deposit_multiplier": 1.0, "clamp_negative": True, "refund_pct": 0.3}
+        )
+        assert flow["step_id"] == "forecast"
+        assert "Dach (forecast_solar)" in flow["description_placeholders"]["sources"]
+        bad = await hass.config_entries.flow.async_configure(flow["flow_id"], {"pv_forecast_entries": ["solar1"]})
+        assert bad["errors"] == {"pv_energy_entity": "pv_entity_required"}
+        flow = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {"pv_energy_entity": PV, "pv_forecast_entries": ["solar1"]}
+        )
+        flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"next_step_id": "zone_add"})
+        flow = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {"name": "Całodobowa", "energy_price": 1.0, "dist_price": 0.0, "months": [str(m) for m in range(1, 13)], "days": "all"}
+        )
+        flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"next_step_id": "zones_done"})
+        assert flow["type"] is FlowResultType.CREATE_ENTRY
+        await hass.async_block_till_done()
+
+        entry = hass.config_entries.async_entries(DOMAIN)[0]
+        fc = entry.runtime_data.data.forecast
+        assert fc.pv_forecast_kwh == pytest.approx(25) and fc.pv_forecast_hours == 5
+        # Export share 0.5 learned from history: tomorrow 12.5 kWh instead of the usual 10.
+        # Rest of today 12-14 h: 2 × 2 kWh; 15 days × 10 kWh; plus 2.5 kWh more on 1.12.
+        assert fc.estimated_exp_kwh == pytest.approx(4 + 150 + 2.5)
+        attrs = _state(hass, entry, "forecast_to_pay").attributes
+        assert attrs["pv_forecast_kwh"] == 25
+        assert attrs["range_low"] <= float(_state(hass, entry, "forecast_to_pay").state) <= attrs["range_high"]
+
+
+def test_hourly_kwh_sums_half_hours():
+    from custom_components.energy_bill.pv import hourly_kwh
+
+    out = hourly_kwh({"2026-12-01T10:00:00+01:00": 600, "2026-12-01T10:30:00+01:00": 400, "2026-12-01T11:00:00+01:00": 250})
+    assert out == {datetime(2026, 12, 1, 9, tzinfo=timezone.utc): 1.0, datetime(2026, 12, 1, 10, tzinfo=timezone.utc): 0.25}
