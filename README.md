@@ -1,5 +1,9 @@
 # Energy Bill dla Home Assistant
 
+[![Validate](https://github.com/gratak/ha-energy-bill/actions/workflows/validate.yml/badge.svg)](https://github.com/gratak/ha-energy-bill/actions/workflows/validate.yml)
+[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/docs/faq/custom_repositories)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+
 Symulacja rachunku za prąd **w okresie rozliczeniowym operatora**, a nie w miesiącu kalendarzowym. Jeśli operator czyta licznik 16. dnia miesiąca, integracja liczy rachunek od 16. do 16. Prognozuje kwotę do zapłaty na koniec okresu, prowadzi depozyt prosumencki (net-billing) albo magazyn energii (net-metering) i zapisuje historię okresów do porównań.
 
 <p>
@@ -8,6 +12,17 @@ Symulacja rachunku za prąd **w okresie rozliczeniowym operatora**, a nie w mies
 </p>
 
 *English summary at the bottom.*
+
+## Instalacja
+
+Przez HACS jako repozytorium niestandardowe:
+
+1. HACS, menu (trzy kropki), *Niestandardowe repozytoria*: adres `https://github.com/gratak/ha-energy-bill`, typ *Integracja*.
+2. Wyszukaj **Energy Bill**, pobierz i zrestartuj Home Assistant.
+3. *Ustawienia → Urządzenia i usługi → Dodaj integrację → Energy Bill*.
+4. Kartę dodajesz na dashboardzie: *Edytuj → Dodaj kartę → Energy Bill*. Jeśli zobaczysz „Custom element doesn't exist”, odśwież stronę z pominięciem pamięci podręcznej (Ctrl+Shift+R) albo wyczyść pamięć podręczną frontendu w aplikacji.
+
+Ręcznie: skopiuj `custom_components/energy_bill` do katalogu `config/custom_components/` i zrestartuj Home Assistant.
 
 ## Co robi
 
@@ -145,3 +160,7 @@ Gdy w ostatnich 14 dniach nie ma choćby doby danych, prognoza skaluje zmierzone
 ## English summary
 
 Energy Bill simulates your electricity bill for the operator's billing period (e.g. 16th to 16th), not calendar months. It reads grid import/export meters from Home Assistant's long-term statistics, prices every hour by price zones you define yourself (months, working/free days, hours; no tariff data is bundled) and settles exports under Polish net-billing (RCE/RCEm deposit, ×1.23, 12-month validity) or net-metering (0.8/0.7 bank). It forecasts the current bill, keeps per-period history, can compare two meters, and ships a glassmorphism Lovelace card.
+
+## Licencja / License
+
+GNU General Public License v3.0, zob. [LICENSE](LICENSE).

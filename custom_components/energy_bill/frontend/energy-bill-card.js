@@ -6,7 +6,7 @@
  * entry to read and when the data changed.
  */
 
-const CARD_VERSION = "0.4.2";
+const CARD_VERSION = "0.4.3";
 
 const I18N = {
   pl: {

@@ -284,6 +284,33 @@ async def test_options_flow_edit_zones(recorder_mock, enable_custom_integrations
     assert len(entry.data["zones"]) == 2
 
 
+async def test_sell_price_now_from_rce_entity(recorder_mock, enable_custom_integrations, hass: HomeAssistant, freezer, aioclient_mock) -> None:
+    """The current hour has no statistics yet: the RCE entity's present value prices it."""
+    freezer.move_to(NOW)
+    await _setup_data(hass)
+    rce = "sensor.ems_cena_rce"
+    hass.states.async_set(rce, "1.5", {"unit_of_measurement": "PLN/kWh", "state_class": "measurement"})
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Dom",
+        data={
+            "import_entity": IMPORT,
+            "export_entity": EXPORT,
+            "scheme": "net_billing",
+            "billing_day": 16,
+            "period_months": "1",
+            "fixed_monthly": 30,
+            "zones": ZONES,
+            "sale_mode": "rce",
+            "rce_entity": rce,
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert float(_state(hass, entry, "sell_price").state) == pytest.approx(1.5 * 1.23)
+
+
 PV = "sensor.deye_solar_generation_today"
 
 

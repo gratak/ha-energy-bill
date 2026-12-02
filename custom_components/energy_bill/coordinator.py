@@ -252,12 +252,21 @@ class EnergyBillCoordinator(DataUpdateCoordinator[BillData]):
             await self._store.async_save({"days": self._rce.as_dict()})
         return sum(1 for d in missing if not complete(d))
 
-    async def _rce_from_entity(self, entity_id: str, start: datetime) -> dict[int, float]:
+    async def _rce_from_entity(self, entity_id: str, start: datetime, now: datetime) -> dict[int, float]:
         rows = (await self._statistics(start, {entity_id}, "hour", {"mean"}, None)).get(entity_id, [])
         state = self.hass.states.get(entity_id)
         unit = (state.attributes.get("unit_of_measurement") or "") if state else ""
         scale = 1 / 1000 if "MWh" in unit else 1.0
-        return {int(_row_start(r)): float(r["mean"]) * scale for r in rows if r.get("mean") is not None}
+        prices = {int(_row_start(r)): float(r["mean"]) * scale for r in rows if r.get("mean") is not None}
+        # Hourly statistics exist only for finished hours: price the current hour
+        # with the entity's present value.
+        hour = int(now.replace(minute=0, second=0, microsecond=0).timestamp())
+        if hour not in prices and state is not None:
+            try:
+                prices[hour] = float(state.state) * scale
+            except ValueError:
+                pass
+        return prices
 
     # -- update ----------------------------------------------------------
 
@@ -287,7 +296,7 @@ class EnergyBillCoordinator(DataUpdateCoordinator[BillData]):
         entity_prices: dict[int, float] = {}
         if scheme.kind == SCHEME_NET_BILLING:
             if conf.get(CONF_RCE_ENTITY):
-                entity_prices = await self._rce_from_entity(conf[CONF_RCE_ENTITY], start)
+                entity_prices = await self._rce_from_entity(conf[CONF_RCE_ENTITY], start, now)
 
                 def rce_fn(s: datetime, _e: datetime) -> float | None:
                     return entity_prices.get(int(s.timestamp()))
