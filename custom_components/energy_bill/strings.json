@@ -306,6 +306,9 @@
       "export_value": {
         "name": "Exported energy value this period"
       },
+      "sale_avg_price": {
+        "name": "Average sale price this period"
+      },
       "deposit_balance": {
         "name": "Prosumer deposit"
       },

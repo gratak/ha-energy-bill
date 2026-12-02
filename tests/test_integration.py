@@ -184,6 +184,11 @@ async def test_flow_and_bill(recorder_mock, enable_custom_integrations, hass: Ho
     assert current.exp_kwh == pytest.approx(export_hours)
     # Export valued at 0.40 zł/kWh × 1.23
     assert current.export_value == pytest.approx(current.exp_kwh * 0.4 * 1.23)
+    # A flat RCE: the average sale price equals the period's mean, no timing gain.
+    sale = _state(hass, entry, "sale_avg_price")
+    assert float(sale.state) == pytest.approx(0.4 * 1.23)
+    assert sale.attributes["period_avg_price"] == pytest.approx(0.4 * 1.23) and sale.attributes["timing_gain"] == 0
+    assert len(sale.attributes["best_hours"]) == 3
     assert data.forecast is not None and data.forecast.imp_kwh > current.imp_kwh
 
     forecast = _state(hass, entry, "forecast_to_pay")

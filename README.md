@@ -48,6 +48,7 @@ Ręcznie: skopiuj `custom_components/energy_bill` do katalogu `config/custom_com
 | Koszt energii / Dystrybucja zmienna / Opłaty stałe | Składniki bieżącego okresu, brutto. |
 | Pobór / Oddanie w okresie | kWh. Pobór ma atrybut `by_zone`. |
 | Wartość energii oddanej, Depozyt prosumencki | Net-billing. |
+| Średnia cena sprzedaży w okresie | Net-billing: wartość oddanej energii na kWh (z mnożnikiem depozytu). Atrybuty: `period_avg_price` (średnia cena wszystkich godzin okresu), `timing_gain` (ile więcej niż przy sprzedaży tych samych kWh po średniej), `best_hours` (3 najlepsze godziny). Pokazuje, jak dobrze EMS trafia w drogie godziny. |
 | Energia rozliczona, Magazyn energii | Net-metering. |
 | Bilans okresu | Wartość z PV minus koszt energii z sieci. |
 | Poprzedni rachunek | Ostatni zamknięty okres. Atrybut `history` zawiera do 24 okresów do porównań i wykresów. |
@@ -70,6 +71,7 @@ entity: sensor.rachunek_za_prad_prognoza_rachunku   # opcjonalnie, inaczej pierw
 history_count: 12
 show_breakdown: true
 show_zones: true
+show_sales: true
 show_history: true
 ```
 
@@ -79,6 +81,7 @@ Co pokazuje:
 - **Pod nią** zużycie z sieci, bilans PV (zysk lub strata, ze znacznikiem) oraz depozyt albo magazyn energii.
 - **Rozbicie rachunku**: energia, dystrybucja, opłaty stałe, kwota pokryta z depozytu i suma do zapłaty.
 - **Pobór w przedziałach cenowych.**
+- **Sprzedaż na RCE** (net-billing): Twoja średnia cena sprzedaży obok średniej ceny w okresie, zysk z trafienia w drogie godziny i trzy najlepsze godziny sprzedaży.
 - **Historię rachunków**: słupki okresów, prognoza bieżącego okresu jako kreskowany słupek, kropka przy okresach z zyskiem. Po najechaniu widać szczegóły, a kliknięcie otwiera dany okres. Strzałkami przechodzisz między okresami.
 - Przycisk **Odczyt** otwiera okno do wpisania daty odczytu licznika (patrz niżej).
 - Wygląd glassmorphism dopasowany do jasnego i ciemnego motywu HA. Animacje wyłączają się przy `prefers-reduced-motion`.

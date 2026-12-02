@@ -6,7 +6,7 @@
  * entry to read and when the data changed.
  */
 
-const CARD_VERSION = "0.4.3";
+const CARD_VERSION = "0.5.0";
 
 const I18N = {
   pl: {
@@ -71,6 +71,14 @@ const I18N = {
     save: "Zapisz",
     close: "Zamknij",
     reading_exists: "Ten odczyt jest już zapisany.",
+    sales: "Sprzedaż na RCE",
+    sold: (v) => `oddano ${v}`,
+    sale_avg: "Twoja średnia cena",
+    rce_avg: "Średnia cena w okresie",
+    sales_hint: "Ceny z mnożnikiem depozytu (np. ×1,23), średnia ze wszystkich godzin okresu",
+    sale_gain: (v) => `${v} więcej niż przy sprzedaży po średniej cenie`,
+    sale_loss: (v) => `${v} mniej niż przy sprzedaży po średniej cenie`,
+    best_hours: "Najlepsze godziny",
   },
   en: {
     title: "Electricity bill",
@@ -134,6 +142,14 @@ const I18N = {
     save: "Save",
     close: "Close",
     reading_exists: "This reading is already saved.",
+    sales: "RCE sales",
+    sold: (v) => `exported ${v}`,
+    sale_avg: "Your average price",
+    rce_avg: "Period average price",
+    sales_hint: "Prices include the deposit multiplier (e.g. ×1.23); the average covers every hour of the period",
+    sale_gain: (v) => `${v} more than selling at the average price`,
+    sale_loss: (v) => `${v} less than selling at the average price`,
+    best_hours: "Best hours",
   },
 };
 
@@ -289,6 +305,16 @@ const STYLE = `
   .row.total .val { font-weight: 700; }
   .row .sw.hollow { background: transparent !important; border: 2px dashed var(--eb-good); box-sizing: border-box; }
 
+  .cmp { display: grid; gap: 8px; }
+  .cmp .r { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; align-items: center; font-size: 12.5px; }
+  .cmp .r .n { color: var(--eb-text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cmp .r .val { font-weight: 650; font-variant-numeric: tabular-nums; }
+  .cmp .track { grid-column: 1 / -1; height: 8px; border-radius: 999px; background: var(--eb-track); overflow: hidden; }
+  .cmp .track > span { display: block; height: 100%; border-radius: 999px; min-width: 4px; }
+  .best { display: grid; gap: 5px; margin-top: 10px; }
+  .best h4 { margin: 0; font-size: 12px; font-weight: 600; color: var(--eb-text-2); }
+  .best .row .n { font-variant-numeric: tabular-nums; }
+  .best .row .pct { width: auto; min-width: 92px; }
   .chart { position: relative; }
   .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
   .chart .gridline { stroke: var(--eb-hairline); stroke-width: 1; }
@@ -418,7 +444,7 @@ class EnergyBillCard extends HTMLElement {
   }
 
   setConfig(config) {
-    this._config = { history_count: 12, show_breakdown: true, show_zones: true, show_history: true, ...config };
+    this._config = { history_count: 12, show_breakdown: true, show_zones: true, show_sales: true, show_history: true, ...config };
     this._render();
   }
 
@@ -609,6 +635,7 @@ class EnergyBillCard extends HTMLElement {
       ${this._tiles(shown, scheme)}
       ${this._config.show_breakdown ? this._breakdown(shown, scheme) : ""}
       ${this._config.show_zones ? this._zones(shown) : ""}
+      ${this._config.show_sales !== false && scheme === "net_billing" ? this._sales(shown) : ""}
       ${this._config.show_history ? this._history(shown) : ""}
       ${this._compare(shown)}
     </div>`;
@@ -792,6 +819,46 @@ class EnergyBillCard extends HTMLElement {
       <h3>${esc(t.zones)}<span>${this._kwh(total)}</span></h3>
       <div class="stack" role="img" aria-label="${esc(t.zones)}">${segs}</div>
       <div class="legend">${rows}</div>
+    </div>`;
+  }
+
+  _sales(shown) {
+    const t = this._t;
+    // Sales are measured, so the current period always shows "so far".
+    const b = shown.soFar || shown.bill;
+    if (b.sale_avg_price == null || !(b.sale_kwh > 0)) return "";
+    const pal = this._palette();
+    const avg = b.rce_avg_price;
+    const top = Math.max(b.sale_avg_price, avg || 0) || 1;
+    const bar = (name, value, color) => `<div class="r">
+        <span class="n">${esc(name)}</span><span class="val">${this._num(value, 2)} zł/kWh</span>
+        <div class="track"><span style="width:${Math.max(0, (value / top) * 100).toFixed(1)}%;background:${color}"></span></div>
+      </div>`;
+    let rows = bar(t.sale_avg, b.sale_avg_price, pal[0]);
+    if (avg != null) rows += bar(t.rce_avg, avg, this._dark ? "#7a7f8c" : "#9aa0ab");
+    let status = "";
+    if (avg != null && Math.abs(b.sale_bonus) >= 0.01) {
+      const good = b.sale_bonus >= 0;
+      const v = this._money(Math.abs(b.sale_bonus));
+      status = `<span class="status ${good ? "good" : "bad"}">${good ? ICONS.up : ICONS.down}${esc(good ? t.sale_gain(v) : t.sale_loss(v))}</span>`;
+    }
+    let best = "";
+    if ((b.best_sales || []).length) {
+      const fmt = (iso) => {
+        const d = new Date(iso);
+        const p = (n) => String(n).padStart(2, "0");
+        const h = d.getHours();
+        return `${p(d.getDate())}.${p(d.getMonth() + 1)} ${p(h)}:00–${p((h + 1) % 24)}:00`;
+      };
+      best = `<div class="best"><h4>${esc(t.best_hours)}</h4>${b.best_sales
+        .map((x) => `<div class="row"><span class="n">${esc(fmt(x.start))}</span><span class="pct">${this._kwh(x.kwh)} × ${this._num(x.price, 2)}</span><span class="val">${this._money(x.value)}</span></div>`)
+        .join("")}</div>`;
+    }
+    return `<div class="section glass" title="${esc(t.sales_hint)}">
+      <h3>${esc(t.sales)}<span>${esc(t.sold(this._kwh(b.sale_kwh)))}</span></h3>
+      <div class="cmp">${rows}</div>
+      ${status}
+      ${best}
     </div>`;
   }
 
@@ -1093,6 +1160,7 @@ class EnergyBillCardEditor extends HTMLElement {
         history_count: "Liczba okresów w historii",
         show_breakdown: "Pokaż rozbicie rachunku",
         show_zones: "Pokaż strefy",
+        show_sales: "Pokaż sprzedaż na RCE",
         show_history: "Pokaż historię",
       })[s.name] || s.name;
       this._form.addEventListener("value-changed", (ev) => {
@@ -1112,11 +1180,12 @@ class EnergyBillCardEditor extends HTMLElement {
         schema: [
           { name: "show_breakdown", selector: { boolean: {} } },
           { name: "show_zones", selector: { boolean: {} } },
+          { name: "show_sales", selector: { boolean: {} } },
           { name: "show_history", selector: { boolean: {} } },
         ],
       },
     ];
-    this._form.data = { history_count: 12, show_breakdown: true, show_zones: true, show_history: true, ...this._config };
+    this._form.data = { history_count: 12, show_breakdown: true, show_zones: true, show_sales: true, show_history: true, ...this._config };
   }
 }
 

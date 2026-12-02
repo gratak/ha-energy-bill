@@ -306,6 +306,9 @@
       "export_value": {
         "name": "Wartość energii oddanej w okresie"
       },
+      "sale_avg_price": {
+        "name": "Średnia cena sprzedaży w okresie"
+      },
       "deposit_balance": {
         "name": "Depozyt prosumencki"
       },

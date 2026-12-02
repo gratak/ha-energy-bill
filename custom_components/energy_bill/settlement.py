@@ -26,6 +26,7 @@ SCHEME_NET_METERING = "net_metering"
 SCHEME_NONE = "none"
 
 RANGE_SAMPLES = 200
+SALES_TOP = 3  # best export hours listed per period
 
 SALE_RCE = "rce"
 SALE_RCEM = "rcem"
@@ -141,6 +142,12 @@ class PeriodBill:
     to_pay_high: float | None = None
     pv_forecast_kwh: float = 0.0  # PV forecast used for the rest of the period
     pv_forecast_hours: int = 0
+    # Net-billing sales (measured hours): how well exports were timed
+    sale_kwh: float = 0.0  # exported kWh with a known price
+    sale_avg_price: float | None = None  # deposit value per kWh sold
+    rce_avg_price: float | None = None  # mean price of all hours of the period, same multiplier
+    sale_bonus: float = 0.0  # value above selling the same kWh at the mean price
+    best_sales: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def gross_before_settlement(self) -> float:
@@ -190,6 +197,11 @@ class PeriodBill:
             "to_pay_high": None if self.to_pay_high is None else r(self.to_pay_high),
             "pv_forecast_kwh": k(self.pv_forecast_kwh),
             "pv_forecast_hours": self.pv_forecast_hours,
+            "sale_kwh": k(self.sale_kwh),
+            "sale_avg_price": None if self.sale_avg_price is None else round(self.sale_avg_price, 4),
+            "rce_avg_price": None if self.rce_avg_price is None else round(self.rce_avg_price, 4),
+            "sale_bonus": r(self.sale_bonus),
+            "best_sales": self.best_sales,
         }
 
 
@@ -303,6 +315,42 @@ class Simulator:
         if price is None:
             return None
         return max(0.0, price) if self.scheme.clamp_negative else price
+
+    def _sales(self, bill: PeriodBill, hours: list[Hour]) -> None:
+        """Average sale price vs the period's mean price, and the best hours.
+
+        Uses measured hours only (already netted when hourly netting is on);
+        prices include the deposit multiplier like the deposit itself.
+        """
+        if self.scheme.kind != SCHEME_NET_BILLING:
+            return
+        m = self.scheme.deposit_multiplier
+        sold = value = 0.0
+        prices: list[float] = []
+        sales: list[tuple[float, datetime, float, float]] = []
+        for hour in hours:
+            if hour.estimated:
+                continue
+            price = self._sell_price(hour.start, hour.start.astimezone(self.tz))
+            if price is None:
+                continue
+            prices.append(price * m)
+            if hour.exp > 0:
+                sold += hour.exp
+                value += hour.exp * price * m
+                sales.append((hour.exp * price * m, hour.start, hour.exp, price * m))
+        if not prices:
+            return
+        bill.rce_avg_price = sum(prices) / len(prices)
+        if sold <= 0:
+            return
+        bill.sale_kwh = sold
+        bill.sale_avg_price = value / sold
+        bill.sale_bonus = value - sold * bill.rce_avg_price
+        bill.best_sales = [
+            {"start": start.isoformat(), "kwh": round(kwh, 3), "price": round(price, 4), "value": round(v, 2)}
+            for v, start, kwh, price in sorted(sales, key=lambda x: -x[0])[:SALES_TOP]
+        ]
 
     def _costs(self, imp_by_key: dict[str, float], zone_of_key: dict[str, str]) -> tuple[float, float]:
         """(energy gross, variable distribution gross) for the given kWh per key."""
@@ -534,6 +582,7 @@ class Simulator:
             period_hours = by_period[period.key]
             if not current:
                 bill, carry = self.settle(period, period_hours, carry, complete=True)
+                self._sales(bill, period_hours)
                 bills.append(bill)
                 continue
             elapsed = (now_local - start).total_seconds()
@@ -541,6 +590,7 @@ class Simulator:
             fraction = min(1.0, max(0.0, elapsed / total))
             usage = self._usage(period_hours)
             bill, _ = self.settle(period, period_hours, carry, complete=False, fixed_fraction=fraction, usage=usage)
+            self._sales(bill, period_hours)
             bills.append(bill)
             forecast = self._forecast(period, start, end, period_hours, (history or []) + hours, now, carry)
         return bills, forecast

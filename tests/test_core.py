@@ -246,6 +246,32 @@ def test_net_billing_rcem():
     assert bill.export_value == pytest.approx((10 * 0.2 + 10 * 0.3) * 1.23)
 
 
+def test_sales_timing_vs_period_average():
+    """Exports sold at the evening peak beat the period's mean price."""
+    period = BillingPeriod(date(2026, 11, 16), date(2026, 12, 16))
+    utc = lambda *a: local(*a).astimezone(timezone.utc)  # noqa: E731
+    hours = [Hour(utc(2026, 11, 20, h), imp=1.0) for h in range(0, 18)]
+    hours += [Hour(utc(2026, 11, 20, 18), exp=2.0), Hour(utc(2026, 11, 20, 19), exp=1.0)]
+    hours += [Hour(utc(2026, 11, 20, h), imp=1.0) for h in range(20, 24)]
+    peak = {utc(2026, 11, 20, 18): 3.0, utc(2026, 11, 20, 19): 2.0}
+    sim = Simulator(flat_tariff(), Scheme(kind=SCHEME_NET_BILLING), TZ, rce=lambda s, e: peak.get(s, 0.5))
+    bill = sim.run([period], hours, local(2026, 12, 20))[0][0]
+    value = (2 * 3.0 + 1 * 2.0) * 1.23
+    assert bill.export_value == pytest.approx(value)
+    assert bill.sale_kwh == pytest.approx(3.0)
+    assert bill.sale_avg_price == pytest.approx(value / 3)
+    avg = (22 * 0.5 + 3.0 + 2.0) / 24 * 1.23
+    assert bill.rce_avg_price == pytest.approx(avg)
+    assert bill.sale_bonus == pytest.approx(value - 3 * avg)
+    assert [s["kwh"] for s in bill.best_sales] == [2.0, 1.0]
+    assert bill.best_sales[0]["start"] == utc(2026, 11, 20, 18).isoformat()
+    d = bill.as_dict()
+    assert d["sale_avg_price"] == pytest.approx(value / 3, abs=1e-4) and len(d["best_sales"]) == 2
+    # No sales statistics outside net-billing.
+    other = Simulator(flat_tariff(), Scheme(kind=SCHEME_NET_METERING), TZ).run([period], hours, local(2026, 12, 20))[0][0]
+    assert other.sale_avg_price is None and other.best_sales == []
+
+
 def test_hourly_netting_matches_operator():
     """Import and export in the same hour cancel out (TAURON 29.11: 2.10 kWh raw export, 1.4 billed)."""
     period = BillingPeriod(date(2026, 11, 16), date(2026, 12, 16))

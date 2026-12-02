@@ -110,6 +110,17 @@ def _compact(bill: PeriodBill) -> dict[str, Any]:
     return {k: d[k] for k in keys}
 
 
+def _sale_attrs(data: BillData) -> dict[str, Any]:
+    attrs = _period_attrs(data)
+    bill = data.current
+    if bill is not None:
+        attrs["sold_kwh"] = round(bill.sale_kwh, 3)
+        attrs["period_avg_price"] = None if bill.rce_avg_price is None else round(bill.rce_avg_price, 4)
+        attrs["timing_gain"] = round(bill.sale_bonus, 2)
+        attrs["best_hours"] = bill.best_sales
+    return attrs
+
+
 def _imp_attrs(data: BillData) -> dict[str, Any]:
     attrs = _period_attrs(data)
     if data.current:
@@ -233,6 +244,15 @@ DESCRIPTIONS: tuple[BillSensorDescription, ...] = (
         value=_cur("export_value"),
         attrs=_period_attrs,
         period_reset=True,
+        schemes=(SCHEME_NET_BILLING,),
+    ),
+    BillSensorDescription(
+        key="sale_avg_price",
+        translation_key="sale_avg_price",
+        native_unit_of_measurement=PLN_KWH,
+        suggested_display_precision=4,
+        value=lambda d: None if d.current is None or d.current.sale_avg_price is None else round(d.current.sale_avg_price, 4),
+        attrs=_sale_attrs,
         schemes=(SCHEME_NET_BILLING,),
     ),
     BillSensorDescription(
