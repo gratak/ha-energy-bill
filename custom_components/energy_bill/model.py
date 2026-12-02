@@ -32,6 +32,12 @@ def _f(value: Any, default: float = 0.0) -> float:
         return default
 
 
+def metering_ratio(value: Any) -> float:
+    """Net-metering ratio as a fraction; the options store it as a percentage ("80")."""
+    ratio = _f(value, 0.8)
+    return ratio / 100 if ratio > 1 else ratio
+
+
 def zones(conf: dict[str, Any]) -> list[dict[str, Any]]:
     return list(conf.get(CONF_ZONES) or [])
 
@@ -65,7 +71,7 @@ def build_scheme(conf: dict[str, Any]) -> Scheme:
         deposit_multiplier=_f(conf.get(CONF_DEPOSIT_MULTIPLIER), DEFAULT_DEPOSIT_MULTIPLIER),
         clamp_negative=bool(conf.get(CONF_CLAMP_NEGATIVE, True)),
         refund_pct=_f(conf.get(CONF_REFUND_PCT), 0.3 if sale_mode == SALE_RCE else 0.2),
-        metering_ratio=_f(conf.get(CONF_METERING_RATIO), 0.8),
+        metering_ratio=metering_ratio(conf.get(CONF_METERING_RATIO)),
         hourly_netting=bool(conf.get(CONF_HOURLY_NETTING, True)),
     )
 

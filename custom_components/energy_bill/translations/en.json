@@ -252,8 +252,8 @@
     },
     "metering_ratio": {
       "options": {
-        "0.8": "0.8 (up to 10 kW)",
-        "0.7": "0.7 (above 10 kW)"
+        "80": "0.8 (up to 10 kW)",
+        "70": "0.7 (above 10 kW)"
       }
     },
     "months": {

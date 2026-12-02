@@ -61,7 +61,7 @@ from .const import (
     PERIOD_MONTH_OPTIONS,
 )
 from .detect import async_suggest, async_suggest_solar
-from .model import period_months
+from .model import metering_ratio, period_months
 from .pv import async_forecast_entries
 from .settlement import SALE_RCE, SALE_RCEM, SCHEME_NET_BILLING, SCHEME_NET_METERING, SCHEME_NONE
 from .zones import (
@@ -213,8 +213,9 @@ class _Steps:
             vol.Required(CONF_HOURLY_NETTING, default=bool(d.get(CONF_HOURLY_NETTING, True))): BooleanSelector()
         }
         if d.get(CONF_SCHEME) == SCHEME_NET_METERING:
-            ratio = str(d.get(CONF_METERING_RATIO, "0.8"))
-            schema[vol.Required(CONF_METERING_RATIO, default=ratio)] = _select(["0.8", "0.7"], "metering_ratio")
+            # Stored as a percentage ("80"); translation keys cannot contain dots.
+            ratio = str(round(metering_ratio(d.get(CONF_METERING_RATIO)) * 100))
+            schema[vol.Required(CONF_METERING_RATIO, default=ratio)] = _select(["80", "70"], "metering_ratio")
         else:
             sale = d.get(CONF_SALE_MODE, SALE_RCE)
             schema.update(
