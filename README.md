@@ -95,7 +95,10 @@ type: custom:energy-bill-mini-card
 entity: sensor.rachunek_za_prad_prognoza_rachunku   # opcjonalnie
 name: Prąd                                          # opcjonalnie
 icon: mdi:flash                                     # opcjonalnie
+details: true                                       # więcej informacji, patrz niżej
 ```
+
+Z `details: true` karta zajmuje dwa rzędy kafelków na pełną szerokość. Pokazuje okres i dzień okresu, dużą prognozę z prawdopodobnym zakresem, pasek postępu okresu, kwotę dotychczas, pobór w kWh oraz aktualną strefę z ceną zakupu.
 
 ## Konfiguracja
 
