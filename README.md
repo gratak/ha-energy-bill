@@ -52,7 +52,7 @@ Ręcznie: skopiuj `custom_components/energy_bill` do katalogu `config/custom_com
 | Energia rozliczona, Magazyn energii | Net-metering. |
 | Bilans okresu | Wartość z PV minus koszt energii z sieci. |
 | Poprzedni rachunek | Ostatni zamknięty okres. Atrybut `history` zawiera do 24 okresów do porównań i wykresów. |
-| Rozbieżność liczników | Tylko gdy wskazano licznik porównawczy. |
+| Rozbieżność liczników | Tylko gdy wskazano licznik porównawczy. Oba liczniki są sumowane za te same godziny: gdy porównawczy ma dane z opóźnieniem (eLicznik TAURON), porównanie kończy się na jego ostatniej godzinie (atrybut `compared_until`). |
 | Strefa taryfowa, Cena zakupu teraz, Cena sprzedaży teraz | Bieżąca strefa i ceny brutto. Ceny można podpiąć w Energy Dashboard. |
 
 Usługi:
@@ -86,9 +86,20 @@ Co pokazuje:
 - Przycisk **Odczyt** otwiera okno do wpisania daty odczytu licznika (patrz niżej).
 - Wygląd glassmorphism dopasowany do jasnego i ciemnego motywu HA. Animacje wyłączają się przy `prefers-reduced-motion`.
 
+### Mała karta
+
+`custom:energy-bill-mini-card` to jeden wiersz wielkości zwykłego kafelka: prognoza („≈ 408 zł”) i ile wyszło dotychczas („teraz 315 zł”). Wygląd bierze z motywu dashboardu, więc pasuje między inne kafelki. Kliknięcie otwiera szczegóły sensora prognozy.
+
+```yaml
+type: custom:energy-bill-mini-card
+entity: sensor.rachunek_za_prad_prognoza_rachunku   # opcjonalnie
+name: Prąd                                          # opcjonalnie
+icon: mdi:flash                                     # opcjonalnie
+```
+
 ## Konfiguracja
 
-1. **Liczniki.** Integracja podpowiada je sama: najpierw z ustawień Energy Dashboard, potem po nazwach. Liczniki z bilansowaniem faz (`balanced`) mają pierwszeństwo, bo tak liczy licznik operatora. Licznik z innego urządzenia trafia jako porównawczy.
+1. **Liczniki.** Integracja podpowiada je sama: najpierw z ustawień Energy Dashboard, potem po nazwach. Liczniki z bilansowaniem faz (`balanced`) mają pierwszeństwo, bo tak liczy licznik operatora. Jako porównawczy integracja proponuje najpierw dane z eLicznika TAURON (statystyki `tauron_amiplus:…_netto` i `…_netto_oze` z integracji Tauron AMIplus), a gdy ich nie ma, licznik z innego urządzenia, np. falownika. Pole porównawcze przyjmuje dowolną encję albo statystykę.
 2. **Umowa i opłaty stałe.** System rozliczeń, **dzień rozpoczęcia okresu** (np. 16), długość okresu (1, 2, 6 lub 12 miesięcy), **data rozpoczęcia taryfy/umowy**, ceny netto lub brutto, opłaty stałe na miesiąc, opcjonalne opłaty za kWh wspólne dla wszystkich przedziałów i saldo na start.
 3. **Rozliczenie energii oddanej**: RCE albo RCEm, współczynnik depozytu, ujemne ceny, limit zwrotu, opcjonalnie własny sensor RCE. W net-meteringu zamiast tego współczynnik opustu.
 4. **Przedziały cenowe.** Dodajesz je, edytujesz i usuwasz z menu. Każdy przedział ma:

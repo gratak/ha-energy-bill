@@ -10,6 +10,10 @@
           "export_entity": "Energy to grid",
           "compare_import_entity": "Comparison meter: import",
           "compare_export_entity": "Comparison meter: export"
+        },
+        "data_description": {
+          "compare_import_entity": "An entity or a statistic, e.g. TAURON eLicznik data stored by the Tauron AMIplus integration (…_netto). Only hours this source already has are compared.",
+          "compare_export_entity": "E.g. the …_netto_oze statistic of Tauron AMIplus."
         }
       },
       "forecast": {
@@ -119,6 +123,10 @@
           "export_entity": "Energy to grid",
           "compare_import_entity": "Comparison meter: import",
           "compare_export_entity": "Comparison meter: export"
+        },
+        "data_description": {
+          "compare_import_entity": "An entity or a statistic, e.g. TAURON eLicznik data stored by the Tauron AMIplus integration (…_netto). Only hours this source already has are compared.",
+          "compare_export_entity": "E.g. the …_netto_oze statistic of Tauron AMIplus."
         }
       },
       "forecast": {

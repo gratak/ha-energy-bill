@@ -553,3 +553,23 @@ def test_parse_rce_dst_day():
     records = [{"business_date": day, "dtime": f"{day} x{i:03d}", "rce_pln": 100.0} for i in range(100)]
     periods = parse_rce(records, TZ)[day]
     assert periods[-1][1] - periods[0][0] == 25 * 3600
+
+
+def test_compare_lagging_source_uses_common_hours():
+    """The operator's data arrives a day late: compare only the hours it has."""
+    from custom_components.energy_bill.coordinator import compare_periods
+
+    period = BillingPeriod(date(2026, 12, 9), date(2027, 1, 9))
+    utc = lambda *a: local(*a).astimezone(timezone.utc)  # noqa: E731
+    main = [Hour(utc(2026, 12, 10, h), imp=1.0) for h in range(24)] + [Hour(utc(2026, 12, 11, h), imp=1.0) for h in range(12)]
+    # The comparison has 10.12 only, slightly less, plus empty rows after it.
+    other = [Hour(utc(2026, 12, 10, h), imp=0.95) for h in range(24)] + [Hour(utc(2026, 12, 11, 0), imp=0.0)]
+    out = compare_periods([period], main, other, TZ, netting=True)[period.key]
+    assert out["imp_kwh"] == pytest.approx(24 * 0.95)
+    assert out["main_imp_kwh"] == pytest.approx(24)  # 11.12 not counted
+    assert out["until"] == local(2026, 12, 11).isoformat()
+    # Netting applies to both sides alike.
+    mixed = [Hour(utc(2026, 12, 10, 12), imp=1.0, exp=3.0)]
+    out = compare_periods([period], mixed, mixed, TZ, netting=True)[period.key]
+    assert out["main_imp_kwh"] == 0 and out["main_exp_kwh"] == pytest.approx(2.0) == out["exp_kwh"]
+    assert compare_periods([period], main, [], TZ, netting=True) == {}

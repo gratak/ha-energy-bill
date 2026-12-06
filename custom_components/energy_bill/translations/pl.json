@@ -10,6 +10,10 @@
           "export_entity": "Energia oddana do sieci",
           "compare_import_entity": "Licznik porównawczy: pobór",
           "compare_export_entity": "Licznik porównawczy: oddanie"
+        },
+        "data_description": {
+          "compare_import_entity": "Encja albo statystyka, np. dane z eLicznika TAURON zapisywane przez integrację Tauron AMIplus (…_netto). Porównanie obejmuje tylko godziny, które to źródło już ma.",
+          "compare_export_entity": "Np. statystyka …_netto_oze z Tauron AMIplus."
         }
       },
       "forecast": {
@@ -119,6 +123,10 @@
           "export_entity": "Energia oddana do sieci",
           "compare_import_entity": "Licznik porównawczy: pobór",
           "compare_export_entity": "Licznik porównawczy: oddanie"
+        },
+        "data_description": {
+          "compare_import_entity": "Encja albo statystyka, np. dane z eLicznika TAURON zapisywane przez integrację Tauron AMIplus (…_netto). Porównanie obejmuje tylko godziny, które to źródło już ma.",
+          "compare_export_entity": "Np. statystyka …_netto_oze z Tauron AMIplus."
         }
       },
       "forecast": {

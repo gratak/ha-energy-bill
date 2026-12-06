@@ -130,12 +130,14 @@ def _imp_attrs(data: BillData) -> dict[str, Any]:
 
 def _compare_value(data: BillData) -> float | None:
     bill = data.current
-    if bill is None or bill.period.key not in data.compare:
+    other = data.compare.get(bill.period.key) if bill else None
+    if other is None:
         return None
-    return round(bill.imp_kwh - data.compare[bill.period.key]["imp_kwh"], 3)
+    return round(other["main_imp_kwh"] - other["imp_kwh"], 3)
 
 
 def _compare_attrs(data: BillData) -> dict[str, Any]:
+    """Main vs comparison meter per period, both summed over the same hours."""
     rows = []
     for bill in data.bills[-HISTORY_LEN:]:
         other = data.compare.get(bill.period.key)
@@ -143,18 +145,20 @@ def _compare_attrs(data: BillData) -> dict[str, Any]:
             continue
         row = {
             "period": bill.period.key,
-            "imp_kwh": round(bill.imp_kwh, 3),
+            "until": other["until"],
+            "imp_kwh": round(other["main_imp_kwh"], 3),
             "imp_kwh_compare": round(other["imp_kwh"], 3),
-            "exp_kwh": round(bill.exp_kwh, 3),
+            "exp_kwh": round(other["main_exp_kwh"], 3),
             "exp_kwh_compare": round(other["exp_kwh"], 3),
         }
         if other["imp_kwh"]:
-            row["imp_diff_pct"] = round((bill.imp_kwh / other["imp_kwh"] - 1) * 100, 2)
+            row["imp_diff_pct"] = round((other["main_imp_kwh"] / other["imp_kwh"] - 1) * 100, 2)
         if other["exp_kwh"]:
-            row["exp_diff_pct"] = round((bill.exp_kwh / other["exp_kwh"] - 1) * 100, 2)
+            row["exp_diff_pct"] = round((other["main_exp_kwh"] / other["exp_kwh"] - 1) * 100, 2)
         rows.append(row)
     attrs: dict[str, Any] = {"periods": rows}
     if rows and data.current and rows[-1]["period"] == data.current.period.key:
+        attrs["compared_until"] = rows[-1]["until"]
         attrs["exp_diff_kwh"] = round(rows[-1]["exp_kwh"] - rows[-1]["exp_kwh_compare"], 3)
     return attrs
 

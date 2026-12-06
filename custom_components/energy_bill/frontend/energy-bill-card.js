@@ -6,7 +6,7 @@
  * entry to read and when the data changed.
  */
 
-const CARD_VERSION = "0.5.0";
+const CARD_VERSION = "0.6.0";
 
 const I18N = {
   pl: {
@@ -45,6 +45,7 @@ const I18N = {
     forecast_bar: "prognoza",
     profit_dot: "okres z zyskiem",
     compare: (d, p) => `Licznik porównawczy: ${d} (${p})`,
+    compare_until: (d) => `dane do ${d}`,
     loading: "Ładowanie rachunku…",
     no_entity: "Wskaż sensor „Prognoza rachunku” z integracji Energy Bill.",
     error: "Nie udało się pobrać rachunków",
@@ -116,6 +117,7 @@ const I18N = {
     forecast_bar: "forecast",
     profit_dot: "period with profit",
     compare: (d, p) => `Comparison meter: ${d} (${p})`,
+    compare_until: (d) => `data until ${d}`,
     loading: "Loading the bill…",
     no_entity: "Pick the “Bill forecast” sensor of the Energy Bill integration.",
     error: "Could not load bills",
@@ -946,11 +948,19 @@ class EnergyBillCard extends HTMLElement {
     const t = this._t;
     const cmp = (this._data.compare || {})[shown.bill.period];
     if (!cmp || !cmp.imp_kwh) return "";
+    // Both summed over the same hours: a comparison source may lag (eLicznik).
     const b = shown.current ? shown.soFar || shown.bill : shown.bill;
-    const diff = b.imp_kwh - cmp.imp_kwh;
-    const pct = (b.imp_kwh / cmp.imp_kwh - 1) * 100;
+    const mine = cmp.main_imp_kwh ?? b.imp_kwh;
+    const diff = mine - cmp.imp_kwh;
+    const pct = (mine / cmp.imp_kwh - 1) * 100;
     const sign = (v) => (v > 0 ? "+" : v < 0 ? "−" : "");
-    return `<div class="foot">${esc(t.compare(`${sign(diff)}${this._kwh(Math.abs(diff))}`, `${sign(pct)}${this._num(Math.abs(pct), 1)}%`))}</div>`;
+    let text = t.compare(`${sign(diff)}${this._kwh(Math.abs(diff))}`, `${sign(pct)}${this._num(Math.abs(pct), 1)}%`);
+    if (cmp.until && new Date(cmp.until) < new Date(b.end + "T00:00:00")) {
+      const u = new Date(cmp.until);
+      const p = (n) => String(n).padStart(2, "0");
+      text += ` · ${t.compare_until(`${p(u.getDate())}.${p(u.getMonth() + 1)} ${p(u.getHours())}:00`)}`;
+    }
+    return `<div class="foot">${esc(text)}</div>`;
   }
 
   /* -- interaction ------------------------------------------------------- */
@@ -1189,14 +1199,145 @@ class EnergyBillCardEditor extends HTMLElement {
   }
 }
 
+/*
+ * Mini card: one tile-sized row with the forecast and the bill so far. Reads
+ * the forecast sensor's state and attributes only (no service call) and takes
+ * its look from the dashboard theme, so it sits among ordinary tiles.
+ */
+const MINI_I18N = {
+  pl: { name: "Rachunek za prąd", now: "teraz", none: "brak danych" },
+  en: { name: "Electricity bill", now: "now", none: "no data" },
+};
+
+const MINI_STYLE = `
+  :host { display: block; height: 100%; }
+  ha-card {
+    height: 100%; min-height: 56px; box-sizing: border-box; padding: 0 12px;
+    display: flex; align-items: center; gap: 10px; cursor: pointer; overflow: hidden;
+  }
+  ha-card:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+  .ic {
+    width: 36px; height: 36px; border-radius: 50%; flex: none; display: grid; place-items: center;
+    color: var(--eb-mini-color, var(--amber-color, #ffc107));
+    background: color-mix(in srgb, var(--eb-mini-color, var(--amber-color, #ffc107)) 20%, transparent);
+  }
+  .ic ha-icon { --mdc-icon-size: 22px; }
+  .txt { min-width: 0; flex: 1; line-height: 1.3; }
+  .name, .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .name { font-size: 14px; font-weight: 500; color: var(--primary-text-color); letter-spacing: .1px; }
+  .sub { font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+  .sub b { font-weight: 600; color: var(--primary-text-color); }
+`;
+
+class EnergyBillMiniCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._key = null;
+  }
+
+  static getStubConfig(hass) {
+    return { entity: EnergyBillCard.findEntity(hass) || "" };
+  }
+
+  static getConfigForm() {
+    return {
+      schema: [
+        { name: "entity", selector: { entity: { domain: "sensor", integration: "energy_bill" } } },
+        { name: "name", selector: { text: {} } },
+        { name: "icon", selector: { icon: {} } },
+      ],
+      computeLabel: (s) => ({ entity: "Sensor „Prognoza rachunku”", name: "Nazwa", icon: "Ikona" })[s.name],
+    };
+  }
+
+  setConfig(config) {
+    this._config = { icon: "mdi:flash", ...config };
+    this._key = null;
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    const id = this._entityId();
+    const st = id && hass.states[id];
+    const key = st ? `${st.state}|${st.last_updated}|${hass.locale?.language}` : `none|${hass.locale?.language}`;
+    if (key !== this._key) {
+      this._key = key;
+      this._render();
+    }
+  }
+
+  getCardSize() {
+    return 1;
+  }
+
+  getGridOptions() {
+    return { columns: 6, rows: 1, min_columns: 3, min_rows: 1 };
+  }
+
+  _entityId() {
+    return (this._config && this._config.entity) || EnergyBillCard.findEntity(this._hass);
+  }
+
+  _t() {
+    const lang = (this._hass?.locale?.language || this._hass?.language || "pl").slice(0, 2);
+    return MINI_I18N[lang] || MINI_I18N.en;
+  }
+
+  _money(v) {
+    const lang = this._hass?.locale?.language || "pl";
+    return `${new Intl.NumberFormat(lang, { maximumFractionDigits: 0 }).format(Math.round(v))} zł`;
+  }
+
+  _render() {
+    if (!this._config) return;
+    const t = this._t();
+    const id = this._entityId();
+    const st = id && this._hass ? this._hass.states[id] : null;
+    const forecast = st ? parseFloat(st.state) : NaN;
+    const soFar = st?.attributes?.so_far?.to_pay;
+    let sub;
+    if (Number.isFinite(forecast)) {
+      sub = `<b>≈ ${esc(this._money(forecast))}</b>`;
+      if (typeof soFar === "number") sub += ` · ${esc(t.now)} ${esc(this._money(soFar))}`;
+    } else {
+      sub = esc(t.none);
+    }
+    const name = this._config.name || t.name;
+    const range = st?.attributes?.range_low != null ? ` (${this._money(st.attributes.range_low)}–${this._money(st.attributes.range_high)})` : "";
+    this.shadowRoot.innerHTML = `
+      <style>${MINI_STYLE}</style>
+      <ha-card tabindex="0" role="button" title="${esc(name + range)}">
+        <div class="ic"><ha-icon icon="${esc(this._config.icon)}"></ha-icon></div>
+        <div class="txt"><div class="name">${esc(name)}</div><div class="sub">${sub}</div></div>
+      </ha-card>`;
+    const card = this.shadowRoot.querySelector("ha-card");
+    const open = () => {
+      if (!id) return;
+      this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: id }, bubbles: true, composed: true }));
+    };
+    card.addEventListener("click", open);
+    card.addEventListener("keydown", (ev) => (ev.key === "Enter" || ev.key === " ") && (ev.preventDefault(), open()));
+  }
+}
+
 if (!customElements.get("energy-bill-card")) {
   customElements.define("energy-bill-card", EnergyBillCard);
   customElements.define("energy-bill-card-editor", EnergyBillCardEditor);
+  customElements.define("energy-bill-mini-card", EnergyBillMiniCard);
   window.customCards = window.customCards || [];
   window.customCards.push({
     type: "energy-bill-card",
     name: "Energy Bill",
     description: "Rachunek za prąd w okresie rozliczeniowym: prognoza, zużycie, zysk, historia.",
+    preview: true,
+    documentationURL: "https://github.com/gratak/ha-energy-bill",
+  });
+  window.customCards.push({
+    type: "energy-bill-mini-card",
+    name: "Energy Bill mini",
+    description: "Kwota rachunku w jednym wierszu: prognoza i ile dotychczas.",
     preview: true,
     documentationURL: "https://github.com/gratak/ha-energy-bill",
   });

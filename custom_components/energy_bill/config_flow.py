@@ -27,6 +27,8 @@ from homeassistant.helpers.selector import (
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
+    StatisticSelector,
+    StatisticSelectorConfig,
     TextSelector,
 )
 
@@ -85,6 +87,9 @@ DEFAULT_NAME = "Rachunek za prąd"
 ALL_MONTHS = [str(m) for m in range(1, 13)]
 
 _ENERGY_SELECTOR = EntitySelector(EntitySelectorConfig(domain="sensor", device_class="energy"))
+# The comparison meter may be any statistic, e.g. the operator's data imported
+# by another integration (Tauron AMIplus: "tauron_amiplus:<meter>_netto").
+_STATISTIC_SELECTOR = StatisticSelector(StatisticSelectorConfig())
 
 
 def _number(unit: str | None = None, maximum: float = 100000, step: float | str = "any") -> NumberSelector:
@@ -169,8 +174,9 @@ class _Steps:
         if isinstance(self, ConfigFlow):
             schema[vol.Required(CONF_NAME, default=data.get(CONF_NAME, DEFAULT_NAME))] = str
         schema[_suggested(CONF_IMPORT_ENTITY, data, required=True)] = _ENERGY_SELECTOR
-        for key in (CONF_EXPORT_ENTITY, CONF_COMPARE_IMPORT, CONF_COMPARE_EXPORT):
-            schema[_suggested(key, data)] = _ENERGY_SELECTOR
+        schema[_suggested(CONF_EXPORT_ENTITY, data)] = _ENERGY_SELECTOR
+        for key in (CONF_COMPARE_IMPORT, CONF_COMPARE_EXPORT):
+            schema[_suggested(key, data)] = _STATISTIC_SELECTOR
         return self.async_show_form(step_id="meters", data_schema=vol.Schema(schema), errors=errors)  # type: ignore[attr-defined]
 
     # -- contract and fixed charges -------------------------------------

@@ -59,6 +59,25 @@ async def _from_energy_prefs(hass: HomeAssistant) -> tuple[str | None, str | Non
     return None, None
 
 
+OPERATOR_PREFIX = "tauron_amiplus:"
+
+
+async def _operator_statistics(hass: HomeAssistant) -> tuple[str | None, str | None]:
+    """The operator's own hourly data imported as statistics (Tauron AMIplus), if any."""
+    try:
+        from homeassistant.components.recorder import get_instance
+        from homeassistant.components.recorder.statistics import list_statistic_ids
+
+        rows = await get_instance(hass).async_add_executor_job(list_statistic_ids, hass, None, "sum")
+    except Exception as err:  # noqa: BLE001 - optional convenience only
+        _LOGGER.debug("Statistics not available: %s", err)
+        return None, None
+    ids = sorted(r["statistic_id"] for r in rows if r["statistic_id"].startswith(OPERATOR_PREFIX))
+    imp = next((i for i in ids if i.endswith("_netto")), None)
+    exp = imp + "_oze" if imp and imp + "_oze" in ids else None
+    return imp, exp
+
+
 async def async_suggest(hass: HomeAssistant) -> dict[str, str]:
     """Return suggested import/export (and comparison) entity ids."""
     registry = er.async_get(hass)
@@ -115,8 +134,15 @@ async def async_suggest(hass: HomeAssistant) -> dict[str, str]:
     main_exp = pref_exp or next((e for e in exports if device(e) == main_dev), exports[0] if exports else None)
     if main_exp:
         out["export"] = main_exp
-    # The comparison should be an independent measurement: prefer a meter from
-    # another integration (e.g. the inverter) over another device of the same one.
+    # The best comparison is the operator's own meter data (it is what the bill uses).
+    op_imp, op_exp = await _operator_statistics(hass)
+    if op_imp:
+        out["compare_import"] = op_imp
+        if op_exp:
+            out["compare_export"] = op_exp
+        return out
+    # Otherwise an independent measurement: prefer a meter from another
+    # integration (e.g. the inverter) over another device of the same one.
     main_platform = platform(main_imp)
     others = [e for e in imports if device(e) != main_dev]
     cmp_imp = next((e for e in others if platform(e) != main_platform), others[0] if others else None)

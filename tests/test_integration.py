@@ -445,3 +445,36 @@ async def test_detection_prefers_grid_meter_over_plugs(enable_custom_integration
         "compare_import": "sensor.deye_inverter_totalenergybuy",
         "compare_export": "sensor.deye_inverter_totalenergysell",
     }
+
+
+async def test_detection_prefers_operator_statistics(recorder_mock, enable_custom_integrations, hass: HomeAssistant) -> None:
+    """Data of the operator's meter (Tauron AMIplus statistics) is the best comparison."""
+    from homeassistant.components.recorder.statistics import async_add_external_statistics
+
+    from custom_components.energy_bill.detect import async_suggest
+
+    attrs = {"device_class": "energy", "unit_of_measurement": "kWh", "state_class": "total_increasing"}
+    hass.states.async_set(IMPORT, "21000", attrs)
+    hass.states.async_set(EXPORT, "70", attrs)
+    hass.states.async_set(CMP_IMPORT, "650", attrs)
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    for kind in ("netto", "netto_oze"):
+        async_add_external_statistics(
+            hass,
+            {
+                "has_mean": False,
+                "has_sum": True,
+                "mean_type": StatisticMeanType.NONE,
+                "name": f"TAURON {kind}",
+                "source": "tauron_amiplus",
+                "statistic_id": f"tauron_amiplus:123_{kind}",
+                "unit_class": "energy",
+                "unit_of_measurement": "kWh",
+            },
+            [{"start": start, "state": 1.0, "sum": 1.0}],
+        )
+    await async_wait_recording_done(hass)
+    out = await async_suggest(hass)
+    assert out["import"] == IMPORT
+    assert out["compare_import"] == "tauron_amiplus:123_netto"
+    assert out["compare_export"] == "tauron_amiplus:123_netto_oze"

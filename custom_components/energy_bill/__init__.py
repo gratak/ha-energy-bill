@@ -61,7 +61,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 "readings": [d.isoformat() for d in coordinator.readings],
                 "bills": [b.as_dict() for b in data.bills],
                 "forecast": data.forecast.as_dict() if data.forecast else None,
-                "compare": {k: {kk: round(vv, 3) for kk, vv in v.items()} for k, v in data.compare.items()},
+                "compare": {
+                    k: {kk: round(vv, 3) if isinstance(vv, float) else vv for kk, vv in v.items()}
+                    for k, v in data.compare.items()
+                },
             }
         return out
 

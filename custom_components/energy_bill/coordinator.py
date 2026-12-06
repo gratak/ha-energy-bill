@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, tzinfo
 import logging
 from typing import Any
 
@@ -323,22 +323,14 @@ class EnergyBillCoordinator(DataUpdateCoordinator[BillData]):
         # Pricing and the forecast range (a few hundred simulations) run off the event loop.
         bills, forecast = await self.hass.async_add_executor_job(sim.run, periods, hours, now, initial, history)
 
-        compare: dict[str, dict[str, float]] = {}
+        compare: dict[str, dict[str, Any]] = {}
         if conf.get(CONF_COMPARE_IMPORT):
             cmp_hours = await self._hourly_energy(
                 {"imp": conf[CONF_COMPARE_IMPORT], "exp": conf.get(CONF_COMPARE_EXPORT)}, start
             )
-            if scheme.hourly_netting and scheme.kind != SCHEME_NONE:
-                cmp_hours = net_hours(cmp_hours)  # compare like with like
-            for period in periods:
-                p_start = datetime.combine(period.start, datetime.min.time(), tz)
-                p_end = datetime.combine(period.end, datetime.min.time(), tz)
-                sel = [h for h in cmp_hours if p_start <= h.start < p_end]
-                if sel:
-                    compare[period.key] = {
-                        "imp_kwh": sum(h.imp for h in sel),
-                        "exp_kwh": sum(h.exp for h in sel),
-                    }
+            compare = compare_periods(
+                periods, hours, cmp_hours, tz, netting=scheme.hourly_netting and scheme.kind != SCHEME_NONE
+            )
 
         rule = tariff.schedule.rule_at(now)
         buy = (
@@ -366,3 +358,41 @@ class EnergyBillCoordinator(DataUpdateCoordinator[BillData]):
             sell_price_now=sell,
             rce_missing_days=missing,
         )
+
+
+def compare_periods(
+    periods: list[BillingPeriod],
+    main: list[Hour],
+    other: list[Hour],
+    tz: tzinfo,
+    netting: bool,
+) -> dict[str, dict[str, Any]]:
+    """Main vs comparison meter per period, over the hours both have.
+
+    A comparison source can lag behind (the operator's eLicznik publishes a day
+    later), so the main meter is summed only up to the comparison's last hour
+    with energy; otherwise the difference would grow by every hour not yet
+    published.
+    """
+    if netting:  # compare like with like, as the operator bills
+        main, other = net_hours(main), net_hours(other)
+    active = [h.start for h in other if h.imp or h.exp]
+    if not active:
+        return {}
+    until = max(active) + timedelta(hours=1)
+    out: dict[str, dict[str, Any]] = {}
+    for period in periods:
+        p_start = datetime.combine(period.start, datetime.min.time(), tz)
+        p_end = min(datetime.combine(period.end, datetime.min.time(), tz), until)
+        sel = [h for h in other if p_start <= h.start < p_end]
+        if not sel:
+            continue
+        mine = [h for h in main if p_start <= h.start < p_end and not h.estimated]
+        out[period.key] = {
+            "imp_kwh": sum(h.imp for h in sel),
+            "exp_kwh": sum(h.exp for h in sel),
+            "main_imp_kwh": sum(h.imp for h in mine),
+            "main_exp_kwh": sum(h.exp for h in mine),
+            "until": p_end.astimezone(tz).isoformat(),
+        }
+    return out
