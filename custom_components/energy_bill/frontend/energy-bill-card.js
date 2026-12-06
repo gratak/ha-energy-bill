@@ -6,7 +6,7 @@
  * entry to read and when the data changed.
  */
 
-const CARD_VERSION = "0.6.1";
+const CARD_VERSION = "0.6.2";
 
 const I18N = {
   pl: {
@@ -1213,7 +1213,7 @@ const MINI_STYLE = `
   :host { display: block; height: 100%; }
   ha-card {
     height: 100%; min-height: 56px; box-sizing: border-box; padding: 0 12px;
-    display: flex; align-items: center; gap: 10px; cursor: pointer; overflow: hidden;
+    display: flex; align-items: center; gap: 10px; cursor: pointer;
   }
   ha-card:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
   .ic {
@@ -1370,16 +1370,22 @@ class EnergyBillMiniCard extends HTMLElement {
     } else {
       body = `${icon}<div class="txt"><div class="name">${esc(name)}</div><div class="sub">${sub}</div></div>`;
     }
-    this.shadowRoot.innerHTML = `
-      <style>${MINI_STYLE}</style>
-      <ha-card class="${this._config.details ? "details" : ""}" tabindex="0" role="button" title="${esc(name + range)}">${body}</ha-card>`;
-    const card = this.shadowRoot.querySelector("ha-card");
-    const open = () => {
-      if (!id) return;
-      this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: id }, bubbles: true, composed: true }));
-    };
-    card.addEventListener("click", open);
-    card.addEventListener("keydown", (ev) => (ev.key === "Enter" || ev.key === " ") && (ev.preventDefault(), open()));
+    // The ha-card is created once and only its content changes: card-mod adds
+    // its styles next to it in the shadow root, and they must survive updates.
+    if (!this._card) {
+      this.shadowRoot.innerHTML = `<style>${MINI_STYLE}</style><ha-card tabindex="0" role="button"></ha-card>`;
+      this._card = this.shadowRoot.querySelector("ha-card");
+      const open = () => {
+        const target = this._entityId();
+        if (!target) return;
+        this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: target }, bubbles: true, composed: true }));
+      };
+      this._card.addEventListener("click", open);
+      this._card.addEventListener("keydown", (ev) => (ev.key === "Enter" || ev.key === " ") && (ev.preventDefault(), open()));
+    }
+    this._card.classList.toggle("details", !!this._config.details);
+    this._card.title = name + range;
+    this._card.innerHTML = body;
   }
 }
 
