@@ -30,6 +30,7 @@ from homeassistant.helpers.selector import (
     StatisticSelector,
     StatisticSelectorConfig,
     TextSelector,
+    TextSelectorConfig,
 )
 
 from .const import (
@@ -50,6 +51,7 @@ from .const import (
     CONF_PV_ENTITY,
     CONF_PV_FORECAST,
     CONF_RCE_ENTITY,
+    CONF_RCEM_VALUES,
     CONF_REFUND_PCT,
     CONF_SALE_MODE,
     CONF_SCHEME,
@@ -63,7 +65,7 @@ from .const import (
     PERIOD_MONTH_OPTIONS,
 )
 from .detect import async_suggest, async_suggest_solar
-from .model import metering_ratio, period_months
+from .model import metering_ratio, parse_rcem_values, period_months
 from .pv import async_forecast_entries
 from .settlement import SALE_RCE, SALE_RCEM, SCHEME_NET_BILLING, SCHEME_NET_METERING, SCHEME_NONE
 from .zones import (
@@ -209,12 +211,19 @@ class _Steps:
     # -- settlement of exported energy ---------------------------------
 
     async def async_step_settlement(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
         if user_input is not None:
-            self._data.pop(CONF_RCE_ENTITY, None)
-            self._data.update(user_input)
-            return await self._after("settlement")
+            try:
+                parse_rcem_values(user_input.get(CONF_RCEM_VALUES))
+            except ValueError:
+                errors[CONF_RCEM_VALUES] = "invalid_rcem"
+            else:
+                for key in (CONF_RCE_ENTITY, CONF_RCEM_VALUES):
+                    self._data.pop(key, None)
+                self._data.update(user_input)
+                return await self._after("settlement")
 
-        d = self._data
+        d = {**self._data, **(user_input or {})}
         schema: dict[Any, Any] = {
             vol.Required(CONF_HOURLY_NETTING, default=bool(d.get(CONF_HOURLY_NETTING, True))): BooleanSelector()
         }
@@ -235,9 +244,10 @@ class _Steps:
                         CONF_REFUND_PCT, default=float(d.get(CONF_REFUND_PCT, 0.3 if sale == SALE_RCE else 0.2))
                     ): _number("×", maximum=1, step=0.05),
                     _suggested(CONF_RCE_ENTITY, d): EntitySelector(EntitySelectorConfig(domain="sensor")),
+                    _suggested(CONF_RCEM_VALUES, d): TextSelector(TextSelectorConfig(multiline=True)),
                 }
             )
-        return self.async_show_form(step_id="settlement", data_schema=vol.Schema(schema))  # type: ignore[attr-defined]
+        return self.async_show_form(step_id="settlement", data_schema=vol.Schema(schema), errors=errors)  # type: ignore[attr-defined]
 
     # -- forecast: PV production and its forecast -----------------------
 

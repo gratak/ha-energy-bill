@@ -18,7 +18,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
 
 from custom_components.energy_bill.const import DOMAIN
-from custom_components.energy_bill.pse import PSE_RCE_URL
+from custom_components.energy_bill.pse import PSE_PV_URL, PSE_RCE_URL
 
 IMPORT = "sensor.zamel_mew_01_electricity_meter_total_forward_active_energy_balanced"
 EXPORT = "sensor.zamel_mew_01_electricity_meter_total_reverse_active_energy_balanced"
@@ -314,6 +314,58 @@ async def test_sell_price_now_from_rce_entity(recorder_mock, enable_custom_integ
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert float(_state(hass, entry, "sell_price").state) == pytest.approx(1.5 * 1.23)
+
+
+def _pse_pv(first: date, last: date) -> list[dict]:
+    """National PV: 3 GW at 10-14, none otherwise."""
+    return [
+        {"business_date": r["business_date"], "dtime": r["dtime"], "pv": 3000.0 if "10:15" <= r["dtime"][11:16] <= "14:00" else 0.0}
+        for r in _pse_records(first, last)
+    ]
+
+
+async def test_rcem_estimate_and_official_values(recorder_mock, enable_custom_integrations, hass: HomeAssistant, freezer, aioclient_mock) -> None:
+    """RCEm mode: PV-weighted estimate from PSE until the official value is entered."""
+    freezer.move_to(NOW)
+    records = _pse_records(date(2026, 11, 1), date(2026, 11, 30))
+    for r in records:
+        r["rce_pln"] = 300.0 if "10:15" <= r["dtime"][11:16] <= "14:00" else 900.0
+    aioclient_mock.get(PSE_RCE_URL, json={"value": records})
+    aioclient_mock.get(PSE_PV_URL, json={"value": _pse_pv(date(2026, 11, 1), date(2026, 11, 30))})
+    await _setup_data(hass)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Dom",
+        data={
+            "import_entity": IMPORT,
+            "export_entity": EXPORT,
+            "scheme": "net_billing",
+            "billing_day": 16,
+            "period_months": "1",
+            "fixed_monthly": 30,
+            "zones": ZONES,
+            "sale_mode": "rcem",
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    # Midday weight only: 300 zł/MWh, not the plain mean of 700.
+    assert float(_state(hass, entry, "sell_price").state) == pytest.approx(0.3 * 1.23)
+    assert any(PSE_PV_URL in str(call[1]) for call in aioclient_mock.mock_calls)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "settlement"})
+    assert result["step_id"] == "settlement"
+    settlement = {"hourly_netting": True, "sale_mode": "rcem", "deposit_multiplier": 1.23, "clamp_negative": True, "refund_pct": 0.2}
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {**settlement, "rcem_values": "listopad 500"})
+    assert result["errors"] == {"rcem_values": "invalid_rcem"}
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {**settlement, "rcem_values": "2026-11: 500,00"})
+    assert result["step_id"] == "init"
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "save"})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert float(_state(hass, entry, "sell_price").state) == pytest.approx(0.5 * 1.23)
 
 
 PV = "sensor.deye_solar_generation_today"

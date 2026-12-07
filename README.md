@@ -107,7 +107,7 @@ Z `details: true` karta zajmuje dwa rzędy kafelków na pełną szerokość. Pok
 
 1. **Liczniki.** Integracja podpowiada je sama: najpierw z ustawień Energy Dashboard, potem po nazwach. Liczniki z bilansowaniem faz (`balanced`) mają pierwszeństwo, bo tak liczy licznik operatora. Jako porównawczy integracja proponuje najpierw dane z eLicznika TAURON (statystyki `tauron_amiplus:…_netto` i `…_netto_oze` z integracji Tauron AMIplus), a gdy ich nie ma, licznik z innego urządzenia, np. falownika. Pole porównawcze przyjmuje dowolną encję albo statystykę.
 2. **Umowa i opłaty stałe.** System rozliczeń, **dzień rozpoczęcia okresu** (np. 16), długość okresu (1, 2, 6 lub 12 miesięcy), **data rozpoczęcia taryfy/umowy**, ceny netto lub brutto, opłaty stałe na miesiąc, opcjonalne opłaty za kWh wspólne dla wszystkich przedziałów i saldo na start.
-3. **Rozliczenie energii oddanej**: RCE albo RCEm, współczynnik depozytu, ujemne ceny, limit zwrotu, opcjonalnie własny sensor RCE. W net-meteringu zamiast tego współczynnik opustu.
+3. **Rozliczenie energii oddanej**: RCE albo RCEm, współczynnik depozytu, ujemne ceny, limit zwrotu, opcjonalnie własny sensor RCE i oficjalne wartości RCEm. W net-meteringu zamiast tego współczynnik opustu.
 4. **Przedziały cenowe.** Dodajesz je, edytujesz i usuwasz z menu. Każdy przedział ma:
    - nazwę,
    - cenę energii i dystrybucję zmienną (zł/kWh),
@@ -174,7 +174,7 @@ Gdy w ostatnich 14 dniach nie ma choćby doby danych, prognoza skaluje zmierzone
 
 - **Licznik w HA ≠ licznik operatora.** Najbliżej faktury jest licznik z bilansowaniem wektorowym faz na przyłączu. Falownik potrafi mierzyć inaczej, stąd licznik porównawczy.
 - **Rozdzielczość godzinowa.** Energia oddana w danej godzinie jest wyceniana średnią z czterech kwadransów RCE. Granice przedziałów najlepiej ustawiać na pełnych godzinach, bo w takiej rozdzielczości trafiają dane z recordera.
-- RCEm jest szacowana jako średnia dziennych średnich RCE z miesiąca.
+- **RCEm do czasu publikacji jest szacunkiem.** PSE publikuje oficjalną RCEm około 11. dnia następnego miesiąca i tylko na stronie (nie ma jej w API). Do tego czasu integracja liczy RCE ważoną kwadratem krajowej generacji PV z raportu PSE (his-wlk-cal), bo RCEm to RCE ważona energią oddaną przez prosumentów. Dla czerwca–października 2026 szacunek mieścił się w ok. 3% od wartości oficjalnych (zwykła średnia była wyższa nawet o 70%). Oficjalne wartości wpisz w opcjach, w kroku „Rozliczenie energii oddanej”, pole „Oficjalne RCEm”, np. `2026-10: 439,78` (zł/MWh, jeden miesiąc w linii). Wpisana wartość zastępuje szacunek.
 - To symulacja: kolejność zaliczania depozytu, zaokrąglenia i korekty prognoz sprzedawcy mogą się nieco różnić od faktury.
 
 ## English summary

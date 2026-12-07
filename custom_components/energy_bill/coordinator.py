@@ -33,11 +33,11 @@ from .const import (
     STORAGE_VERSION,
     UPDATE_MINUTES,
 )
-from .model import build_scheme, build_tariff, period_months
+from .model import build_scheme, build_tariff, period_months, rcem_values
 from .forecast import LOOKBACK_DAYS
 from .periods import BillingPeriod, period_containing, periods_with_readings
 from .pv import async_pv_forecast
-from .pse import RceTable, expected_periods, fetch_rce, parse_rce
+from .pse import RceTable, expected_periods, fetch_pv, fetch_rce, parse_rce
 from .settlement import (
     SALE_RCEM,
     SCHEME_NET_BILLING,
@@ -206,8 +206,12 @@ class EnergyBillCoordinator(DataUpdateCoordinator[BillData]):
             for ts, v in sorted(buckets.items())
         ]
 
-    async def _ensure_rce(self, first: date, last: date) -> int:
-        """Make sure RCE is cached for first..last; return days still missing."""
+    async def _ensure_rce(self, first: date, last: date, with_pv: bool = False) -> int:
+        """Make sure RCE is cached for first..last; return days still missing.
+
+        ``with_pv`` also requires the national PV generation that weights the
+        RCEm estimate (fetched from PSE alongside RCE).
+        """
         tz = dt_util.get_default_time_zone()
         if not self._rce_loaded:
             stored = await self._store.async_load() or {}
@@ -217,6 +221,8 @@ class EnergyBillCoordinator(DataUpdateCoordinator[BillData]):
         def complete(day: date) -> bool:
             periods = self._rce.days.get(day.isoformat())
             if not periods:
+                return False
+            if with_pv and not self._rce.has_pv(day):
                 return False
             return len(periods) in (expected_periods(day, tz, 15), expected_periods(day, tz, 60))
 
@@ -234,7 +240,8 @@ class EnergyBillCoordinator(DataUpdateCoordinator[BillData]):
             while chunk_start <= missing[-1]:
                 chunk_end = min(missing[-1], chunk_start + timedelta(days=RCE_CHUNK_DAYS - 1))
                 records = await fetch_rce(session, chunk_start, chunk_end)
-                days = parse_rce(records, tz)
+                pv_records = await fetch_pv(session, chunk_start, chunk_end) if with_pv else None
+                days = parse_rce(records, tz, pv_records)
                 if days:
                     self._rce.merge(days)
                     changed = True
@@ -294,7 +301,11 @@ class EnergyBillCoordinator(DataUpdateCoordinator[BillData]):
         missing = 0
         rce_fn = None
         entity_prices: dict[int, float] = {}
+        rcem_official = rcem_values(conf)
         if scheme.kind == SCHEME_NET_BILLING:
+            if scheme.sale_mode == SALE_RCEM:
+                # Whole calendar months: RCEm covers the month, not the billing period.
+                missing = await self._ensure_rce(start_day.replace(day=1), today, with_pv=True)
             if conf.get(CONF_RCE_ENTITY):
                 entity_prices = await self._rce_from_entity(conf[CONF_RCE_ENTITY], start, now)
 
@@ -302,15 +313,20 @@ class EnergyBillCoordinator(DataUpdateCoordinator[BillData]):
                     return entity_prices.get(int(s.timestamp()))
 
             else:
-                missing = await self._ensure_rce(start_day, today)
+                if scheme.sale_mode != SALE_RCEM:
+                    missing = await self._ensure_rce(start_day, today)
                 rce_fn = self._rce.mean
+
+        def rcem_fn(month: str) -> float | None:
+            """Official RCEm entered by the user, else the PV-weighted estimate."""
+            return rcem_official.get(month, self._rce.month_mean(month, tz))
 
         sim = Simulator(
             tariff,
             scheme,
             tz,
             rce=rce_fn,
-            rcem=lambda month: self._rce.month_mean(month, tz),
+            rcem=rcem_fn,
             period_months=period_months(conf),
             pv_forecast={t: v for t, v in pv_forecast.items() if t >= now} if conf.get(CONF_PV_ENTITY) else None,
         )
@@ -343,7 +359,7 @@ class EnergyBillCoordinator(DataUpdateCoordinator[BillData]):
         if scheme.kind == SCHEME_NET_BILLING:
             hour = now.replace(minute=0, second=0, microsecond=0)
             if scheme.sale_mode == SALE_RCEM:
-                sell = self._rce.month_mean(f"{now.year:04d}-{now.month:02d}", tz)
+                sell = rcem_fn(f"{now.year:04d}-{now.month:02d}")
             elif rce_fn is not None:
                 sell = rce_fn(hour, hour + timedelta(hours=1))
             if sell is not None:

@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from custom_components.energy_bill.model import build_scheme, build_tariff
+from custom_components.energy_bill.model import build_scheme, build_tariff, parse_rcem_values
 from custom_components.energy_bill.periods import BillingPeriod, period_containing, periods_between, periods_with_readings
 from custom_components.energy_bill.pse import RceTable, parse_rce
 from custom_components.energy_bill.settlement import (
@@ -553,6 +553,43 @@ def test_parse_rce_dst_day():
     records = [{"business_date": day, "dtime": f"{day} x{i:03d}", "rce_pln": 100.0} for i in range(100)]
     periods = parse_rce(records, TZ)[day]
     assert periods[-1][1] - periods[0][0] == 25 * 3600
+
+
+def test_rcem_estimate_weights_rce_by_pv_squared():
+    """RCEm follows prosumer feed-in, which follows national PV: weight by PV²."""
+    day = "2026-10-15"
+    records, pv = [], []
+    for q in range(96):
+        minutes = (q + 1) * 15
+        dtime = f"{day} {minutes // 60:02d}:{minutes % 60:02d}:00"
+        midday = 40 <= q < 56  # 10:00-14:00
+        records.append({"business_date": day, "dtime": dtime, "rce_pln": 200.0 if midday else 800.0})
+        pv.append({"business_date": day, "dtime": dtime, "pv": 3000.0 if midday else (1000.0 if 28 <= q < 68 else 0.0)})
+    table = RceTable(parse_rce(records, TZ, pv))
+    assert table.has_pv(date(2026, 10, 15))
+    assert table.days[day][0][3] == 0.0
+    # 16 periods 200 zł × 9e6, 24 periods 800 zł × 1e6; night has no weight.
+    expected = (16 * 200 * 9e6 + 24 * 800 * 1e6) / (16 * 9e6 + 24 * 1e6) / 1000
+    assert table.month_mean("2026-10", TZ) == pytest.approx(expected)
+    # Hourly prices ignore the weights.
+    hour = local(2026, 10, 15, 0).astimezone(timezone.utc)
+    assert table.mean(hour, hour + timedelta(hours=1)) == pytest.approx(0.8)
+    # Without PV data: the plain mean, and the day does not count as complete.
+    plain = RceTable(parse_rce(records, TZ))
+    assert not plain.has_pv(date(2026, 10, 15))
+    assert plain.month_mean("2026-10", TZ) == pytest.approx((16 * 200 + 80 * 800) / 96 / 1000)
+    # The cache survives a round trip through storage.
+    assert RceTable(table.as_dict()).month_mean("2026-10", TZ) == pytest.approx(expected)
+
+
+def test_parse_rcem_values():
+    assert parse_rcem_values("2026-10: 439,78\n09.2026 = 345.68; 2026-08 0.29453\n\n") == pytest.approx(
+        {"2026-10": 0.43978, "2026-09": 0.34568, "2026-08": 0.29453}
+    )
+    assert parse_rcem_values("") == {} and parse_rcem_values(None) == {}
+    for bad in ("2026-13: 400", "październik: 400", "2026-10"):
+        with pytest.raises(ValueError):
+            parse_rcem_values(bad)
 
 
 def test_compare_lagging_source_uses_common_hours():

@@ -56,10 +56,12 @@
           "refund_pct": "Unused deposit refund limit",
           "rce_entity": "RCE price sensor (optional, instead of the PSE API)",
           "metering_ratio": "Net-metering ratio",
-          "hourly_netting": "Hourly netting"
+          "hourly_netting": "Hourly netting",
+          "rcem_values": "Official RCEm (optional)"
         },
         "data_description": {
-          "hourly_netting": "As the operator does: within each hour import and export cancel out and only the surplus counts."
+          "hourly_netting": "As the operator does: within each hour import and export cancel out and only the surplus counts.",
+          "rcem_values": "RCEm valuation only. Values published by PSE (around the 11th of the next month), one per line, e.g. 2026-10: 439.78 (PLN/MWh). Other months are estimated from RCE weighted by national PV generation (usually within about 3%)."
         }
       },
       "zones": {
@@ -104,6 +106,7 @@
     },
     "error": {
       "same_entity": "Import and export must be different meters",
+      "invalid_rcem": "Cannot read the RCEm values. One per line, e.g. 2026-10: 439.78",
       "name_required": "Enter a name",
       "name_taken": "A zone with this name exists",
       "invalid_hours": "Invalid hours, e.g. 7-13, 16:30-21",
@@ -169,10 +172,12 @@
           "refund_pct": "Unused deposit refund limit",
           "rce_entity": "RCE price sensor (optional, instead of the PSE API)",
           "metering_ratio": "Net-metering ratio",
-          "hourly_netting": "Hourly netting"
+          "hourly_netting": "Hourly netting",
+          "rcem_values": "Official RCEm (optional)"
         },
         "data_description": {
-          "hourly_netting": "As the operator does: within each hour import and export cancel out and only the surplus counts."
+          "hourly_netting": "As the operator does: within each hour import and export cancel out and only the surplus counts.",
+          "rcem_values": "RCEm valuation only. Values published by PSE (around the 11th of the next month), one per line, e.g. 2026-10: 439.78 (PLN/MWh). Other months are estimated from RCE weighted by national PV generation (usually within about 3%)."
         }
       },
       "zones": {
@@ -229,6 +234,7 @@
     },
     "error": {
       "same_entity": "Import and export must be different meters",
+      "invalid_rcem": "Cannot read the RCEm values. One per line, e.g. 2026-10: 439.78",
       "name_required": "Enter a name",
       "name_taken": "A zone with this name exists",
       "invalid_hours": "Invalid hours, e.g. 7-13, 16:30-21",

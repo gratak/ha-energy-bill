@@ -56,10 +56,12 @@
           "refund_pct": "Limit zwrotu niewykorzystanego depozytu",
           "rce_entity": "Sensor ceny RCE (opcjonalnie, zamiast API PSE)",
           "metering_ratio": "Współczynnik opustu",
-          "hourly_netting": "Bilansowanie godzinowe"
+          "hourly_netting": "Bilansowanie godzinowe",
+          "rcem_values": "Oficjalne RCEm (opcjonalnie)"
         },
         "data_description": {
-          "hourly_netting": "Tak jak operator (w eLiczniku „energia po zbilansowaniu”): w każdej godzinie pobór i oddanie znoszą się, liczy się tylko nadwyżka."
+          "hourly_netting": "Tak jak operator (w eLiczniku „energia po zbilansowaniu”): w każdej godzinie pobór i oddanie znoszą się, liczy się tylko nadwyżka.",
+          "rcem_values": "Tylko przy wycenie RCEm. Wartości opublikowane przez PSE (ok. 11. dnia następnego miesiąca), po jednej w wierszu, np. 2026-10: 439,78 (zł/MWh). Dla pozostałych miesięcy RCEm jest szacowane z RCE ważonego krajową produkcją PV (zwykle z dokładnością do ok. 3%)."
         }
       },
       "zones": {
@@ -104,6 +106,7 @@
     },
     "error": {
       "same_entity": "Pobór i oddanie muszą być różnymi licznikami",
+      "invalid_rcem": "Nie rozumiem wartości RCEm. Wpisz po jednej w wierszu, np. 2026-10: 439,78",
       "name_required": "Podaj nazwę",
       "name_taken": "Taki przedział już istnieje",
       "invalid_hours": "Nieprawidłowe godziny, np. 7-13, 16:30-21",
@@ -169,10 +172,12 @@
           "refund_pct": "Limit zwrotu niewykorzystanego depozytu",
           "rce_entity": "Sensor ceny RCE (opcjonalnie, zamiast API PSE)",
           "metering_ratio": "Współczynnik opustu",
-          "hourly_netting": "Bilansowanie godzinowe"
+          "hourly_netting": "Bilansowanie godzinowe",
+          "rcem_values": "Oficjalne RCEm (opcjonalnie)"
         },
         "data_description": {
-          "hourly_netting": "Tak jak operator (w eLiczniku „energia po zbilansowaniu”): w każdej godzinie pobór i oddanie znoszą się, liczy się tylko nadwyżka."
+          "hourly_netting": "Tak jak operator (w eLiczniku „energia po zbilansowaniu”): w każdej godzinie pobór i oddanie znoszą się, liczy się tylko nadwyżka.",
+          "rcem_values": "Tylko przy wycenie RCEm. Wartości opublikowane przez PSE (ok. 11. dnia następnego miesiąca), po jednej w wierszu, np. 2026-10: 439,78 (zł/MWh). Dla pozostałych miesięcy RCEm jest szacowane z RCE ważonego krajową produkcją PV (zwykle z dokładnością do ok. 3%)."
         }
       },
       "zones": {
@@ -229,6 +234,7 @@
     },
     "error": {
       "same_entity": "Pobór i oddanie muszą być różnymi licznikami",
+      "invalid_rcem": "Nie rozumiem wartości RCEm. Wpisz po jednej w wierszu, np. 2026-10: 439,78",
       "name_required": "Podaj nazwę",
       "name_taken": "Taki przedział już istnieje",
       "invalid_hours": "Nieprawidłowe godziny, np. 7-13, 16:30-21",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from .const import (
@@ -13,6 +14,7 @@ from .const import (
     CONF_METERING_RATIO,
     CONF_PERIOD_MONTHS,
     CONF_PRICES_GROSS,
+    CONF_RCEM_VALUES,
     CONF_REFUND_PCT,
     CONF_SALE_MODE,
     CONF_SCHEME,
@@ -30,6 +32,37 @@ def _f(value: Any, default: float = 0.0) -> float:
         return float(value) if value not in (None, "") else default
     except (TypeError, ValueError):
         return default
+
+
+_RCEM_LINE = re.compile(r"^\s*(?:(\d{4})[-./](\d{1,2})|(\d{1,2})[-./](\d{4}))(?:\s*[:=]\s*|\s+)(-?\d+(?:[.,]\d+)?)\s*$")
+
+
+def parse_rcem_values(text: str | None) -> dict[str, float]:
+    """Official RCEm per month from text such as "2026-10: 439,78" (one per line or ";").
+
+    Values above 10 are taken as PLN/MWh (as PSE publishes them), others as
+    PLN/kWh. Raises ValueError on a line it cannot read.
+    """
+    out: dict[str, float] = {}
+    for raw in re.split(r"[\n;]+", text or ""):
+        if not raw.strip():
+            continue
+        m = _RCEM_LINE.match(raw)
+        if not m:
+            raise ValueError(raw.strip())
+        year, month = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
+        if not 1 <= int(month) <= 12:
+            raise ValueError(raw.strip())
+        value = float(m.group(5).replace(",", "."))
+        out[f"{int(year):04d}-{int(month):02d}"] = value / 1000 if abs(value) > 10 else value
+    return out
+
+
+def rcem_values(conf: dict[str, Any]) -> dict[str, float]:
+    try:
+        return parse_rcem_values(conf.get(CONF_RCEM_VALUES))
+    except ValueError:
+        return {}
 
 
 def metering_ratio(value: Any) -> float:
