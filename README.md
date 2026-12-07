@@ -96,7 +96,10 @@ entity: sensor.rachunek_za_prad_prognoza_rachunku   # opcjonalnie
 name: Prąd                                          # opcjonalnie
 icon: mdi:flash                                     # opcjonalnie
 details: true                                       # więcej informacji, patrz niżej
+popup: true                                         # kliknięcie: pełna karta w oknie (domyślnie)
 ```
+
+Kliknięcie w małą kartę otwiera okno z pełną kartą Energy Bill: prognozą, rozbiciem, strefami, sprzedażą na RCE, historią i przyciskiem odczytu. Okno zamyka krzyżyk, klawisz Esc albo kliknięcie w tło. `popup: false` przywraca zwykłe okno szczegółów encji, a `popup_card:` przekazuje ustawienia pełnej karcie w oknie, np. `popup_card: {history_count: 6, show_zones: false}`.
 
 Z `details: true` karta zajmuje dwa rzędy kafelków na pełną szerokość. Pokazuje okres i dzień okresu, dużą prognozę z prawdopodobnym zakresem, pasek postępu okresu, kwotę dotychczas, pobór w kWh oraz aktualną strefę z ceną zakupu.
 

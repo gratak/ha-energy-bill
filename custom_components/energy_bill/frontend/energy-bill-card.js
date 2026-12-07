@@ -6,7 +6,7 @@
  * entry to read and when the data changed.
  */
 
-const CARD_VERSION = "0.6.2";
+const CARD_VERSION = "0.7.0";
 
 const I18N = {
   pl: {
@@ -1205,8 +1205,8 @@ class EnergyBillCardEditor extends HTMLElement {
  * its look from the dashboard theme, so it sits among ordinary tiles.
  */
 const MINI_I18N = {
-  pl: { name: "Rachunek za prąd", now: "teraz", so_far: "dotychczas", none: "brak danych", day: (d, n) => `dzień ${d} z ${n}`, likely: "prawdopodobnie" },
-  en: { name: "Electricity bill", now: "now", so_far: "so far", none: "no data", day: (d, n) => `day ${d} of ${n}`, likely: "likely" },
+  pl: { name: "Rachunek za prąd", now: "teraz", so_far: "dotychczas", none: "brak danych", day: (d, n) => `dzień ${d} z ${n}`, likely: "prawdopodobnie", close: "Zamknij" },
+  en: { name: "Electricity bill", now: "now", so_far: "so far", none: "no data", day: (d, n) => `day ${d} of ${n}`, likely: "likely", close: "Close" },
 };
 
 const MINI_STYLE = `
@@ -1238,6 +1238,24 @@ const MINI_STYLE = `
   .bar > span { display: block; height: 100%; border-radius: 999px; background: var(--eb-mini-color, var(--amber-color, #ffc107)); }
   .facts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
   .facts b { font-weight: 600; color: var(--primary-text-color); }
+
+  /* popup with the full card */
+  dialog.eb-pop {
+    padding: 0; border: 0; background: transparent; color: inherit; overflow: visible;
+    width: min(520px, calc(100vw - 24px)); max-width: none; max-height: calc(100vh - 24px);
+  }
+  dialog.eb-pop::backdrop { background: rgba(4, 10, 20, .6); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+  dialog.eb-pop[open] { animation: eb-pop .16s ease-out; }
+  @keyframes eb-pop { from { opacity: 0; transform: translateY(10px) scale(.98); } }
+  @media (prefers-reduced-motion: reduce) { dialog.eb-pop[open] { animation: none; } }
+  .pop-head { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+  .pop-x {
+    width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; padding: 0;
+    color: #fff; background: rgba(255, 255, 255, .14); border: 1px solid rgba(255, 255, 255, .25); font: inherit;
+  }
+  .pop-x:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  .pop-x svg { width: 18px; height: 18px; }
+  .pop-body { max-height: calc(100vh - 80px); overflow: auto; border-radius: var(--ha-card-border-radius, 20px); overscroll-behavior: contain; }
 `;
 
 class EnergyBillMiniCard extends HTMLElement {
@@ -1258,20 +1276,28 @@ class EnergyBillMiniCard extends HTMLElement {
         { name: "name", selector: { text: {} } },
         { name: "icon", selector: { icon: {} } },
         { name: "details", selector: { boolean: {} } },
+        { name: "popup", selector: { boolean: {} } },
       ],
       computeLabel: (s) =>
-        ({ entity: "Sensor „Prognoza rachunku”", name: "Nazwa", icon: "Ikona", details: "Więcej informacji (2 rzędy, pełna szerokość)" })[s.name],
+        ({
+          entity: "Sensor „Prognoza rachunku”",
+          name: "Nazwa",
+          icon: "Ikona",
+          details: "Więcej informacji (2 rzędy, pełna szerokość)",
+          popup: "Kliknięcie otwiera pełną kartę (wyłączone: szczegóły encji)",
+        })[s.name],
     };
   }
 
   setConfig(config) {
-    this._config = { icon: "mdi:flash", ...config };
+    this._config = { icon: "mdi:flash", popup: true, ...config };
     this._key = null;
     this._render();
   }
 
   set hass(hass) {
     this._hass = hass;
+    if (this._full) this._full.hass = hass;
     const id = this._entityId();
     const st = id && hass.states[id];
     const extra = this._config?.details ? ["grid_import", "tariff_zone", "buy_price"].map((k) => this._sibling(k)?.state).join("|") : "";
@@ -1373,12 +1399,32 @@ class EnergyBillMiniCard extends HTMLElement {
     // The ha-card is created once and only its content changes: card-mod adds
     // its styles next to it in the shadow root, and they must survive updates.
     if (!this._card) {
-      this.shadowRoot.innerHTML = `<style>${MINI_STYLE}</style><ha-card tabindex="0" role="button"></ha-card>`;
+      this.shadowRoot.innerHTML = `<style>${MINI_STYLE}</style><ha-card tabindex="0" role="button"></ha-card>
+        <dialog class="eb-pop"><div class="pop-head"><button class="pop-x" type="button">${ICONS.close}</button></div><div class="pop-body"></div></dialog>`;
       this._card = this.shadowRoot.querySelector("ha-card");
+      const dlg = this.shadowRoot.querySelector("dialog");
+      dlg.querySelector(".pop-x").addEventListener("click", () => dlg.close());
+      // A click on the backdrop lands on the dialog itself.
+      dlg.addEventListener("click", (ev) => ev.target === dlg && dlg.close());
+      dlg.addEventListener("close", () => {
+        // Drop the full card so it stops rendering and fetching while closed.
+        dlg.querySelector(".pop-body").replaceChildren();
+        this._full = null;
+      });
       const open = () => {
         const target = this._entityId();
         if (!target) return;
-        this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: target }, bubbles: true, composed: true }));
+        if (this._config.popup === false) {
+          this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: target }, bubbles: true, composed: true }));
+          return;
+        }
+        const full = document.createElement("energy-bill-card");
+        full.setConfig({ ...(this._config.popup_card || {}), entity: target });
+        full.hass = this._hass;
+        dlg.querySelector(".pop-body").replaceChildren(full);
+        this._full = full;
+        dlg.querySelector(".pop-x").setAttribute("aria-label", this._t().close);
+        dlg.showModal();
       };
       this._card.addEventListener("click", open);
       this._card.addEventListener("keydown", (ev) => (ev.key === "Enter" || ev.key === " ") && (ev.preventDefault(), open()));
