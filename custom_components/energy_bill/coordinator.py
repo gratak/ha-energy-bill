@@ -329,6 +329,7 @@ class EnergyBillCoordinator(DataUpdateCoordinator[BillData]):
             rcem=rcem_fn,
             period_months=period_months(conf),
             pv_forecast={t: v for t, v in pv_forecast.items() if t >= now} if conf.get(CONF_PV_ENTITY) else None,
+            billed_from=datetime.combine(sd, datetime.min.time(), tz) if (sd := self.start_date()) else None,
         )
         initial = Carry()
         if balance := float(conf.get(CONF_INITIAL_BALANCE) or 0):

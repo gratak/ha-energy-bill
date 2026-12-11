@@ -368,6 +368,27 @@ def test_forecast_fills_gap_before_start_date():
     assert forecast.imp_kwh == pytest.approx(_expected(local(2026, 11, 14), local(2026, 12, 14)))
 
 
+def test_start_date_prorates_fixed_charges_of_first_period():
+    """Contract from 10.11: November pays 21/30 of a month of fixed charges, as on the invoice (0,7 mc)."""
+    nov, dec = BillingPeriod(date(2026, 11, 1), date(2026, 12, 1)), BillingPeriod(date(2026, 12, 1), date(2027, 1, 1))
+    now = local(2026, 12, 11, 12)
+    hours = hours_between(local(2026, 11, 10), now, imp=1.0)
+    sim = Simulator(flat_tariff(fixed=21.17), Scheme(kind=SCHEME_NONE), TZ, billed_from=local(2026, 11, 10))
+    bills, forecast = sim.run([nov, dec], hours, now)
+    assert bills[0].fixed == pytest.approx(21.17 * 21 / 30 * 1.23)
+    assert bills[0].imp_kwh == pytest.approx(21 * 24)
+    # The next period is not cut: full month, prorated only by elapsed time so far.
+    assert forecast.fixed == pytest.approx(21.17 * 1.23)
+    assert bills[1].fixed == pytest.approx(21.17 * 1.23 * (10.5 / 31))
+    # A start date inside the current period: the forecast covers only the days from it.
+    sim = Simulator(flat_tariff(fixed=21.17), Scheme(kind=SCHEME_NONE), TZ, billed_from=local(2026, 12, 10))
+    late = [h for h in hours if h.start >= local(2026, 12, 10)]
+    bills, forecast = sim.run([dec], late, now, history=[h for h in hours if h.start < local(2026, 12, 10)])
+    assert forecast.fixed == pytest.approx(21.17 * 1.23 * 22 / 31)
+    assert forecast.imp_kwh == pytest.approx(22 * 24)
+    assert bills[0].fixed == pytest.approx(21.17 * 1.23 * 1.5 / 31)
+
+
 def test_forecast_linear_fallback_uses_covered_hours():
     period = BillingPeriod(date(2026, 11, 1), date(2026, 12, 1))
     now = local(2026, 11, 25, 12)

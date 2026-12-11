@@ -260,8 +260,12 @@ class Simulator:
         period_months: int = 1,
         pv_forecast: dict[datetime, float] | None = None,
         samples: int = RANGE_SAMPLES,
+        billed_from: datetime | None = None,
     ) -> None:
         self.tariff = tariff
+        # Start of the tariff/contract: a period it cuts short pays fixed
+        # charges only for its share of the period, as on the invoice.
+        self.billed_from = billed_from
         self.scheme = scheme
         self.tz = tz
         self.rce = rce or (lambda _s, _e: None)
@@ -444,6 +448,7 @@ class Simulator:
         all_hours: list[Hour],
         now: datetime,
         carry: Carry,
+        fixed_fraction: float = 1.0,
     ) -> PeriodBill | None:
         """Bill for the whole current period: measured hours plus estimates.
 
@@ -467,7 +472,7 @@ class Simulator:
             usage.est_imp = measured_usage.imp_kwh * (factor - 1)
             usage.est_exp = measured_usage.exp_kwh * (factor - 1)
             usage.est_hours = len(all_slots) - covered
-            bill, _ = self.settle(period, [], carry, complete=False, usage=usage)
+            bill, _ = self.settle(period, [], carry, complete=False, fixed_fraction=fixed_fraction, usage=usage)
             bill.forecast_method = "linear"
             self._mark(bill, usage)
             return bill
@@ -478,7 +483,7 @@ class Simulator:
 
         values = model.fill(slots, self.tz, pv_fc)
         usage = self._with_estimates(measured_usage, ctx, slots, values, model.export_price)
-        bill, _ = self.settle(period, [], carry, complete=False, usage=usage)
+        bill, _ = self.settle(period, [], carry, complete=False, fixed_fraction=fixed_fraction, usage=usage)
         bill.forecast_method = "profile"
         bill.profile_days = model.profile_days
         bill.pv_forecast_kwh = sum(pv_fc.values())
@@ -491,7 +496,7 @@ class Simulator:
             for _ in range(self.samples):
                 drawn = model.fill(slots, self.tz, pv_fc, rng)
                 sample = self._with_estimates(measured_usage, ctx, slots, drawn, model.export_price)
-                totals.append(self.settle(period, [], carry, complete=False, usage=sample)[0].to_pay)
+                totals.append(self.settle(period, [], carry, complete=False, fixed_fraction=fixed_fraction, usage=sample)[0].to_pay)
             bill.to_pay_low = min(percentile(totals, 0.1), bill.to_pay)
             bill.to_pay_high = max(percentile(totals, 0.9), bill.to_pay)
         return bill
@@ -580,19 +585,21 @@ class Simulator:
                 break
             current = now_local < end
             period_hours = by_period[period.key]
+            total = (end - start).total_seconds()
+            billed = max(start, self.billed_from) if self.billed_from else start
+            share = min(1.0, max(0.0, (end - billed).total_seconds() / total))
             if not current:
-                bill, carry = self.settle(period, period_hours, carry, complete=True)
+                bill, carry = self.settle(period, period_hours, carry, complete=True, fixed_fraction=share)
                 self._sales(bill, period_hours)
                 bills.append(bill)
                 continue
-            elapsed = (now_local - start).total_seconds()
-            total = (end - start).total_seconds()
-            fraction = min(1.0, max(0.0, elapsed / total))
+            elapsed = (now_local - billed).total_seconds()
+            fraction = min(share, max(0.0, elapsed / total))
             usage = self._usage(period_hours)
             bill, _ = self.settle(period, period_hours, carry, complete=False, fixed_fraction=fraction, usage=usage)
             self._sales(bill, period_hours)
             bills.append(bill)
-            forecast = self._forecast(period, start, end, period_hours, (history or []) + hours, now, carry)
+            forecast = self._forecast(period, max(start, billed), end, period_hours, (history or []) + hours, now, carry, share)
         return bills, forecast
 
 

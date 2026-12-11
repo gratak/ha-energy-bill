@@ -106,7 +106,7 @@ Z `details: true` karta zajmuje dwa rzędy kafelków na pełną szerokość. Pok
 ## Konfiguracja
 
 1. **Liczniki.** Integracja podpowiada je sama: najpierw z ustawień Energy Dashboard, potem po nazwach. Liczniki z bilansowaniem faz (`balanced`) mają pierwszeństwo, bo tak liczy licznik operatora. Jako porównawczy integracja proponuje najpierw dane z eLicznika TAURON (statystyki `tauron_amiplus:…_netto` i `…_netto_oze` z integracji Tauron AMIplus), a gdy ich nie ma, licznik z innego urządzenia, np. falownika. Pole porównawcze przyjmuje dowolną encję albo statystykę.
-2. **Umowa i opłaty stałe.** System rozliczeń, **dzień rozpoczęcia okresu** (np. 16), długość okresu (1, 2, 6 lub 12 miesięcy), **data rozpoczęcia taryfy/umowy**, ceny netto lub brutto, opłaty stałe na miesiąc, opcjonalne opłaty za kWh wspólne dla wszystkich przedziałów i saldo na start.
+2. **Umowa i opłaty stałe.** System rozliczeń, **dzień rozpoczęcia okresu** (np. 16), długość okresu (1, 2, 6 lub 12 miesięcy), **data rozpoczęcia taryfy/umowy**, ceny netto lub brutto, opłaty stałe na miesiąc, opcjonalne opłaty za kWh wspólne dla wszystkich przedziałów i saldo na start. Okres przecięty datą rozpoczęcia umowy jest liczony od tej daty, a opłaty stałe proporcjonalnie do liczby dni, tak jak na fakturze (np. „0,7 mc” za 10–30.11).
 3. **Rozliczenie energii oddanej**: RCE albo RCEm, współczynnik depozytu, ujemne ceny, limit zwrotu, opcjonalnie własny sensor RCE i oficjalne wartości RCEm. W net-meteringu zamiast tego współczynnik opustu.
 4. **Przedziały cenowe.** Dodajesz je, edytujesz i usuwasz z menu. Każdy przedział ma:
    - nazwę,
@@ -151,7 +151,7 @@ Wszystko zmienisz później w opcjach integracji (menu: Liczniki / Umowa / Rozli
 ## Jak liczona jest prognoza
 
 1. Godziny, które już minęły i mają dane z licznika, liczą się tak, jak zmierzono.
-2. Każda godzina okresu **bez danych** (reszta okresu i luki, np. dni przed datą rozpoczęcia taryfy albo przerwa w pracy HA) dostaje **typową wartość dla tej godziny doby**. Jest to średnia z ostatnich 14 dni, liczona osobno dla dni roboczych i wolnych, także z danych sprzed początku okresu.
+2. Każda godzina okresu **bez danych** (reszta okresu i luki, np. przerwa w pracy HA) dostaje **typową wartość dla tej godziny doby**. Jest to średnia z ostatnich 14 dni, liczona osobno dla dni roboczych i wolnych, także z danych sprzed początku okresu.
 3. Szacowane godziny trafiają do przedziałów cenowych według kalendarza, tak jak prawdziwe. Weekendy, święta, szczyty i sezony liczą się więc same.
 4. Szacowana energia oddana jest wyceniana po RCE, jeśli PSE już ją opublikowało (dziś, jutro), a dalej po średniej cenie, jaką faktycznie uzyskałeś w tych 14 dniach.
 5. Opłaty stałe są liczone za cały okres, a całość przechodzi przez normalne rozliczenie (VAT, depozyt lub magazyn).
